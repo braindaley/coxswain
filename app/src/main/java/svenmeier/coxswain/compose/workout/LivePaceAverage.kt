@@ -9,13 +9,20 @@ internal class LivePaceAverage {
     private var lastUpdate: Int? = null
     private var smoothedSpeed: Double? = null
     private var speed = 0
+    private var lastMovement = 0
 
     fun update(raw: Measurement): Int {
         val previous = samples.lastEntry()?.value
-        if (previous != null && (raw.duration < previous.duration || raw.distance < previous.distance ||
-                    raw.duration - previous.duration > 5)) {
-            samples.clear(); lastUpdate = null; smoothedSpeed = null; speed = 0
+        val reset = previous == null || raw.duration < previous.duration ||
+            raw.distance < previous.distance || raw.strokes < previous.strokes ||
+            raw.duration - previous.duration > 5
+        if (reset || raw.duration - lastMovement >= IDLE_SECONDS) {
+            samples.clear()
+            lastUpdate = null
+            smoothedSpeed = null
+            speed = 0
         }
+        if (previous == null || reset || raw.distance > previous.distance) lastMovement = raw.duration
         samples[raw.duration] = Measurement(raw)
         val start = raw.duration - 20
         // Keep the observation before the window edge so the starting counter can be interpolated.
@@ -23,7 +30,7 @@ internal class LivePaceAverage {
         val first = samples.firstEntry().value
         val fromTime = maxOf(start, first.duration)
         val span = raw.duration - fromTime
-        if (span >= 8 && (lastUpdate == null || raw.duration - lastUpdate!! >= 5)) {
+        if (span >= WARMUP_SECONDS && (lastUpdate == null || raw.duration - lastUpdate!! >= 5)) {
             val next = samples.higherEntry(first.duration)?.value
             val fromDistance = if (first.duration < fromTime && next != null)
                 first.distance + (next.distance - first.distance) *
@@ -39,5 +46,10 @@ internal class LivePaceAverage {
             lastUpdate = raw.duration
         }
         return speed
+    }
+
+    companion object {
+        const val WARMUP_SECONDS = 8
+        const val IDLE_SECONDS = 8
     }
 }
