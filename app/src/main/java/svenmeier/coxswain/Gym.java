@@ -21,7 +21,6 @@ import android.location.LocationManager;
 import android.content.SharedPreferences;
 import androidx.preference.PreferenceManager;
 import androidx.annotation.UiThread;
-import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -87,7 +86,7 @@ public class Gym {
     private Measurement pausedAtMeasurement;
 
     private Measurement pausedOffsets = new Measurement();
-    private Measurement connectionOffsets = new Measurement();
+    private final RowingCounters counters = new RowingCounters();
 
     private boolean paused;
 
@@ -182,6 +181,7 @@ public class Gym {
 
                 measurement = new Measurement();
                 rawMeasurement = new Measurement();
+                counters.restart();
                 current = null;
                 progress = null;
 
@@ -659,7 +659,7 @@ public class Gym {
         this.measurement = new Measurement();
         this.rawMeasurement = new Measurement();
         this.pausedOffsets = new Measurement();
-        this.connectionOffsets = new Measurement();
+        counters.restart();
         this.pausedAtMeasurement = null;
         this.paused = false;
         this.pausedAtMillis = 0;
@@ -687,7 +687,7 @@ public class Gym {
         this.measurement = new Measurement();
         this.rawMeasurement = new Measurement();
         this.pausedOffsets = new Measurement();
-        this.connectionOffsets = new Measurement();
+        counters.restart();
         this.pausedAtMeasurement = null;
         this.paused = false;
         this.current = null;
@@ -756,12 +756,7 @@ public class Gym {
 
     /** Rebase a reset transport counter onto the preserved workout totals. */
     public void connectionRestarted() {
-        connectionOffsets.setDuration(measurement.getDuration() + pausedOffsets.getDuration());
-        connectionOffsets.setDistance(measurement.getDistance() + pausedOffsets.getDistance());
-        connectionOffsets.setStrokes(measurement.getStrokes() + pausedOffsets.getStrokes());
-        connectionOffsets.setEnergy(measurement.getEnergy() + pausedOffsets.getEnergy());
-        rawMeasurement = new Measurement();
-        if (paused) pausedAtMeasurement = new Measurement();
+        counters.restart();
     }
 
     public Workout complete() {
@@ -790,11 +785,7 @@ public class Gym {
         if (paused) resume();
         Workout finalized = current;
         finalized.status.set(status);
-        if (program != null) {
-            finalized.planActiveSeconds.set(getPlanActiveSeconds());
-            finalized.planActiveDistance.set(getPlanLiveDistance());
-            finalized.planActiveStrokes.set(getPlanActiveStrokes());
-        }
+        updateActiveTotals(finalized);
         if (status == WorkoutStatus.ENDED_EARLY) {
             DiagnosticsLog.record(context, "Workout ended before its target");
         }
@@ -808,6 +799,13 @@ public class Gym {
         clearSession();
         if (showResult) fireChanged(finalized);
         return finalized;
+    }
+
+    private void updateActiveTotals(Workout workout) {
+        if (program == null) return;
+        workout.planActiveSeconds.set(getPlanActiveSeconds());
+        workout.planActiveDistance.set(getPlanLiveDistance());
+        workout.planActiveStrokes.set(getPlanActiveStrokes());
     }
 
     private void finalizeRace(Workout workout) {
@@ -844,7 +842,14 @@ public class Gym {
         Event event = Event.ACKNOWLEDGED;
         if (targetReached) return event;
 
-        this.rawMeasurement = new Measurement(measurement);
+        Measurement sample = new Measurement(measurement);
+        if (sessionType != null) {
+            Measurement continuous = counters.accept(sample, rawMeasurement);
+            if (continuous == null) return Event.REJECTED;
+            rawMeasurement = continuous;
+        } else {
+            rawMeasurement = sample;
+        }
 
         if (paused) {
             fireChanged(null);
@@ -852,7 +857,7 @@ public class Gym {
         }
 
         Measurement previous = new Measurement(this.measurement);
-        this.measurement = normalized(measurement);
+        this.measurement = normalized(rawMeasurement);
 
         if (sessionType != null) {
             if (this.measurement.anyTargetValue()) {
@@ -896,13 +901,7 @@ public class Gym {
         }
 
         int seconds = current.duration.get();
-        try {
-            current.onMeasured(measurement);
-        } catch (IllegalArgumentException ex) {
-            Log.d(Coxswain.TAG, "illegal measurement " + ex.getMessage());
-
-            return Event.REJECTED;
-        }
+        current.onMeasured(measurement);
 
         Difficulty sampleDifficulty = progress == null ? Difficulty.NONE : progress.segment.difficulty.get();
         int sampleInterval = progress == null ? -1 : program.getSegments().indexOf(progress.segment);
@@ -960,8 +959,15 @@ public class Gym {
         }
 
         seconds = current.duration.get() - seconds;
-        if (seconds > 0) {
+        // A final distance or stroke update can arrive within the same second.
+        // Checkpoint it for recovery even if no new chart sample is due.
+        if (seconds > 0 || measurement.getDistance() != previous.getDistance()
+                || measurement.getStrokes() != previous.getStrokes()
+                || measurement.getEnergy() != previous.getEnergy()) {
+            updateActiveTotals(current);
             mergeWorkout(current);
+        }
+        if (seconds > 0) {
             for (seconds = Math.min(seconds, 10); seconds > 0; seconds--) {
                 Snapshot snapshot = new Snapshot(sampleDifficulty, measurement);
                 snapshot.intervalIndex.set(sampleInterval);
@@ -988,10 +994,10 @@ public class Gym {
 
     private Measurement normalized(Measurement raw) {
         Measurement adjusted = new Measurement(raw);
-        adjusted.setDuration(Math.max(0, raw.getDuration() + connectionOffsets.getDuration() - pausedOffsets.getDuration()));
-        adjusted.setDistance(Math.max(0, raw.getDistance() + connectionOffsets.getDistance() - pausedOffsets.getDistance()));
-        adjusted.setStrokes(Math.max(0, raw.getStrokes() + connectionOffsets.getStrokes() - pausedOffsets.getStrokes()));
-        adjusted.setEnergy(Math.max(0, raw.getEnergy() + connectionOffsets.getEnergy() - pausedOffsets.getEnergy()));
+        adjusted.setDuration(Math.max(0, raw.getDuration() - pausedOffsets.getDuration()));
+        adjusted.setDistance(Math.max(0, raw.getDistance() - pausedOffsets.getDistance()));
+        adjusted.setStrokes(Math.max(0, raw.getStrokes() - pausedOffsets.getStrokes()));
+        adjusted.setEnergy(Math.max(0, raw.getEnergy() - pausedOffsets.getEnergy()));
         return adjusted;
     }
 

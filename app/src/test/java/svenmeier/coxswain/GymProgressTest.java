@@ -100,7 +100,9 @@ public class GymProgressTest {
     @Test
     public void interruptedWorkoutIsRecoveredIntoHistory() throws Exception {
         gym.startFreeRow();
+        gym.onMeasured(measurement(30, 99, 24));
         gym.onMeasured(measurement(30, 100, 24));
+        gym.onMeasured(measurement(29, 150, 24));
         Field field = Gym.class.getDeclaredField("repository");
         field.setAccessible(true);
         ((Repository) field.get(gym)).close();
@@ -279,6 +281,75 @@ public class GymProgressTest {
         row.start.set(1L); gym.mergeWorkout(row);
         gym.compact(10);
         assertTrue(gym.getSnapshots(row).count() > 0);
+    }
+
+    @Test
+    public void backwardsPacketCannotPartiallyUpdateOrDiscardWorkout() {
+        gym.startFreeRow();
+        gym.onMeasured(measurement(30, 100, 24));
+        Workout row = gym.current;
+        long count = gym.getSnapshots(row).count();
+        assertEquals(Event.REJECTED, gym.onMeasured(measurement(29, 150, 24)));
+        assertEquals(100, row.distance.get().intValue());
+        assertEquals(100, gym.getMeasurement().getDistance());
+        assertEquals(count, gym.getSnapshots(row).count());
+        assertEquals(Event.REJECTED, gym.onMeasured(measurement(0, 0, 0)));
+        assertEquals(Event.REJECTED, gym.onMeasured(measurement(0, 0, 0)));
+        gym.onMeasured(measurement(31, 104, 24));
+        assertEquals(104, gym.complete().distance.get().intValue());
+    }
+
+    @Test
+    public void changingClockAloneCannotConfirmMissingDistanceAsReset() {
+        gym.startFreeRow();
+        gym.onMeasured(measurement(30, 100, 24));
+        gym.onMeasured(measurement(31, 0, 24));
+        gym.onMeasured(measurement(32, 0, 24));
+        gym.onMeasured(measurement(33, 110, 24));
+        assertEquals(110, gym.complete().distance.get().intValue());
+    }
+
+    @Test
+    public void confirmedResetContinuesTheSameIntervalAndKeepsCounters() {
+        gym.select(Program.meters("200 m", 200, Difficulty.EASY));
+        Measurement before = measurement(30, 100, 24);
+        before.setEnergy(12);
+        before.setStrokes(13);
+        gym.onMeasured(before);
+        Workout row = gym.current;
+        gym.onMeasured(measurement(0, 0, 0));
+        Measurement after = measurement(2, 7, 24);
+        after.setStrokes(1);
+        after.setEnergy(1);
+        gym.onMeasured(after);
+        assertEquals(107, gym.progress.achieved());
+        assertEquals(32, gym.getMeasurement().getDuration());
+        assertEquals(14, gym.getMeasurement().getStrokes());
+        assertEquals(13, gym.getMeasurement().getEnergy());
+        after.setDistance(100);
+        after.setDuration(30);
+        assertEquals(Event.PROGRAM_FINISHED, gym.onMeasured(after));
+        assertTrue(row == gym.complete());
+        assertEquals(200, row.distance.get().intValue());
+    }
+
+    @Test
+    public void pausedResetAndReconnectExcludeAllPausedMovement() {
+        gym.startFreeRow();
+        gym.onMeasured(measurement(30, 100, 24));
+        gym.pause();
+        gym.onMeasured(measurement(35, 115, 24));
+        gym.onMeasured(measurement(0, 0, 0));
+        gym.onMeasured(measurement(3, 12, 24));
+        gym.connectionLost();
+        gym.connectionRestarted();
+        gym.onMeasured(measurement(2, 5, 24));
+        gym.resume();
+        gym.onMeasured(measurement(5, 15, 24));
+        Workout result = gym.complete();
+        assertEquals(33, result.duration.get().intValue());
+        assertEquals(110, result.distance.get().intValue());
+        assertEquals(10, result.pausedDuration.get().intValue());
     }
 
     @Test

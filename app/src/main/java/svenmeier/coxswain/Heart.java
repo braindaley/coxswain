@@ -8,13 +8,14 @@ import java.lang.reflect.Constructor;
 
 import propoid.util.content.Preference;
 import svenmeier.coxswain.gym.Measurement;
-import svenmeier.coxswain.rower.Rower;
+
 
 /**
  */
 public class Heart {
 
 	private final Handler handler = new Handler();
+    private boolean stopped;
 	
 	protected final Context context;
 
@@ -31,7 +32,16 @@ public class Heart {
 	public void destroy() {
 	}
 
-	protected void onHeartRate(int heartRate) {
+	public final void stop() {
+        synchronized (this) {
+            stopped = true;
+            handler.removeCallbacksAndMessages(null);
+        }
+        destroy();
+    }
+
+    protected synchronized void onHeartRate(int heartRate) {
+        if (stopped) return;
 		measurement.setPulse(heartRate);
 
 		handler.post(new Runnable() {

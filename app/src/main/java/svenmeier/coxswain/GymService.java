@@ -27,6 +27,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.widget.Toast;
+import android.util.Log;
 
 import androidx.annotation.NonNull;
 
@@ -62,6 +63,22 @@ public class GymService extends Service implements Gym.Listener, Rower.Callback,
     private Foreground foreground;
 
     private Rower rower;
+    private Rower.Callback activeConnection;
+
+    // Callbacks can already be queued when the previous transport is closed.
+    private final class Connection implements Rower.Callback {
+        @Override public void onConnected() {
+            if (activeConnection == this) GymService.this.onConnected();
+        }
+
+        @Override public void onMeasurement(Measurement measurement) {
+            if (activeConnection == this) GymService.this.onMeasurement(measurement);
+        }
+
+        @Override public void onDisconnected() {
+            if (activeConnection == this) GymService.this.onDisconnected();
+        }
+    }
 
     private Heart heart;
 
@@ -89,9 +106,8 @@ public class GymService extends Service implements Gym.Listener, Rower.Callback,
             if (intent == null || !startRowing(intent)) stopSelf();
         } catch (SecurityException revoked) {
             DiagnosticsLog.record(this, "Connection permission unavailable: " + revoked.getMessage());
-            if (rower != null) rower.close();
-            rower = null;
-            gym.connectionLost();
+            if (rower != null) endRowing();
+            else gym.connectionLost();
             Toast.makeText(this, R.string.ui_connection_permission_needed, Toast.LENGTH_LONG).show();
             stopSelf();
         }
@@ -108,10 +124,12 @@ public class GymService extends Service implements Gym.Listener, Rower.Callback,
 
         if (intent.getBooleanExtra(CONNECTOR_NONE, false)) {
             return false;
-        } else if (intent.getBooleanExtra(CONNECTOR_BLUETOOTH, false)) {
-            rower = new BluetoothRower(this, this);
+        }
+        activeConnection = new Connection();
+        if (intent.getBooleanExtra(CONNECTOR_BLUETOOTH, false)) {
+            rower = new BluetoothRower(this, activeConnection);
         } else if (intent.getBooleanExtra(CONNECTOR_MOCK, false)) {
-            rower = new MockRower(this, this);
+            rower = new MockRower(this, activeConnection);
         } else {
             UsbDevice device;
             if (Build.VERSION.SDK_INT >= 33) {
@@ -119,7 +137,7 @@ public class GymService extends Service implements Gym.Listener, Rower.Callback,
             } else {
                 device = intent.getParcelableExtra(CONNECTOR_USB);
             }
-            rower = new UsbRower(this, device, this);
+            rower = new UsbRower(this, device, activeConnection);
         }
 
         this.foreground = new Foreground();
@@ -135,6 +153,7 @@ public class GymService extends Service implements Gym.Listener, Rower.Callback,
     }
 
     private void endRowing() {
+        activeConnection = null;
         gym.connectionLost();
         this.rower.close();
         this.rower = null;
@@ -143,7 +162,7 @@ public class GymService extends Service implements Gym.Listener, Rower.Callback,
         this.motivator = null;
 
         if (this.heart != null) {
-            this.heart.destroy();
+            this.heart.stop();
             this.heart = null;
         }
 
@@ -198,7 +217,7 @@ public class GymService extends Service implements Gym.Listener, Rower.Callback,
     }
 
     private void connectHeart() {
-        if (heart != null) heart.destroy();
+        if (heart != null) heart.stop();
         heart = Heart.create(this, rower.getMeasurement(), this);
         gym.heartSourceName = heart.getClass().getSimpleName();
     }
@@ -219,12 +238,13 @@ public class GymService extends Service implements Gym.Listener, Rower.Callback,
         }
 
         Event event = gym.onMeasured(measurement);
+        if (event == Event.REJECTED) {
+            Log.d(Coxswain.TAG, "Ignoring inconsistent rower counters");
+            return;
+        }
         motivator.onEvent(event, rower.getMeasurement(), gym.progress);
 
-        if (event == Event.REJECTED) {
-            Toast.makeText(this, R.string.rowing_measurement_rejected, Toast.LENGTH_LONG).show();
-            gym.discard();
-        } else if (event == Event.PROGRAM_FINISHED && (gym.isPlanSession() || endWorkout.get() == true)) {
+        if (event == Event.PROGRAM_FINISHED && (gym.isPlanSession() || endWorkout.get() == true)) {
             Toast.makeText(this, R.string.rowing_program_finished, Toast.LENGTH_LONG).show();
             gym.complete();
         } else if (program != null){

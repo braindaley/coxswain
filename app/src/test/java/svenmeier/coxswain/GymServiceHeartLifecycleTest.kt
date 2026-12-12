@@ -16,12 +16,56 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import svenmeier.coxswain.bluetooth.BluetoothHeart
 import svenmeier.coxswain.gym.Measurement
+import svenmeier.coxswain.rower.Rower
 import java.time.Duration
 import java.util.ArrayDeque
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[34])
 class GymServiceHeartLifecycleTest {
+    @Test fun oldTransportAndSensorCannotChangeTheReplacementWorkout() {
+        val context = RuntimeEnvironment.getApplication()
+        val controller = Robolectric.buildService(GymService::class.java).create()
+        val service = controller.get()
+        val gym = Gym.instance(context)
+        val mock = Intent().putExtra(GymService.CONNECTOR_MOCK, true)
+        val main = shadowOf(Looper.getMainLooper())
+        try {
+            service.onStartCommand(mock, 0, 1)
+            main.idleFor(Duration.ofSeconds(4))
+            val callback = GymService::class.java.getDeclaredField("activeConnection")
+                .apply { isAccessible = true }.get(service) as Rower.Callback
+            gym.startFreeRow()
+            service.onMeasurement(Measurement().apply { duration = 10; distance = 30 })
+            val workout = gym.current
+            service.onMeasurement(Measurement().apply { duration = 9; distance = 31 })
+            assertSame(workout, gym.current)
+            service.onStartCommand(mock, 0, 2)
+            main.idleFor(Duration.ofSeconds(4))
+            gym.resume()
+            callback.onMeasurement(Measurement().apply { duration = 500; distance = 1500 })
+            callback.onDisconnected()
+            assertTrue(gym.connected)
+            assertFalse(gym.isPaused)
+            assertEquals(30, gym.measurement.distance)
+            val sample = Measurement()
+            var deliveries = 0
+            val sensor = object : Heart(context, sample, { deliveries++ }) {
+                fun emit(pulse: Int) = onHeartRate(pulse)
+            }
+            sensor.emit(95)
+            sensor.stop()
+            sample.pulse = 110
+            sensor.emit(80)
+            main.idle()
+            assertEquals(0, deliveries)
+            assertEquals(110, sample.pulse)
+        } finally {
+            gym.discard()
+            controller.destroy()
+        }
+    }
+
     @Test fun transportReconnectReplacesWatchClientAndServiceShutdownCancelsRetries() {
         val context=RuntimeEnvironment.getApplication()
         shadowOf(context).grantPermissions(Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT)
