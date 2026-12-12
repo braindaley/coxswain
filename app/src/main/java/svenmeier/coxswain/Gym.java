@@ -927,17 +927,28 @@ public class Gym {
         int seconds = current.duration.get();
         current.onMeasured(measurement);
 
-        Difficulty sampleDifficulty = progress == null ? Difficulty.NONE : progress.segment.difficulty.get();
-        int sampleInterval = progress == null ? -1 : program.getSegments().indexOf(progress.segment);
-        int sampleIntervalStart = progress == null ? 0 : progress.startMeasurement.getDuration();
-        // Advance from the prescribed boundary, not the next transport packet's timestamp.
-        // A single delayed packet can cover several short intervals.
+        // A delayed packet can cover several steps. Interpolate each crossing
+        // from the unused portion of the packet so counters stay monotonic.
+        Measurement cursor = previous;
+        boolean recordedBoundary = false;
         while (progress != null && progress.completion() >= 1.0f) {
             Measurement boundary = measurement;
-            if (progress.segment.duration.get() > 0 && progress.segment.distance.get() == 0
-                    && progress.segment.strokes.get() == 0 && progress.segment.energy.get() == 0) {
-                int end = progress.startMeasurement.getDuration() + progress.segment.duration.get();
-                boundary = interpolateAtTime(previous, measurement, end);
+            Segment step = progress.segment;
+            if (step.duration.get() > 0 && step.distance.get() == 0
+                    && step.strokes.get() == 0 && step.energy.get() == 0) {
+                int end = progress.startMeasurement.getDuration() + step.duration.get();
+                boundary = interpolate(cursor, measurement,
+                        fraction(cursor.getDuration(), measurement.getDuration(), end));
+                boundary.setDuration(end);
+            } else if (program.getSegmentsCount() > 1 && step.distance.get() > 0) {
+                // Single-distance races retain the raw finish for subsecond scoring.
+                int end = progress.startMeasurement.getDistance() + step.distance.get();
+                boundary = interpolate(cursor, measurement,
+                        fraction(cursor.getDistance(), measurement.getDistance(), end));
+                boundary.setDistance(end);
+                if (boundary.getDuration() == 0 && measurement.getDuration() > 0) {
+                    boundary.setDuration(1);
+                }
             }
             // Persist every outgoing boundary, including counter updates within the
             // same second. Otherwise charts assign those final metres to recovery.
@@ -948,17 +959,16 @@ public class Gym {
                     (measurement.getDuration() - boundary.getDuration()) * 1000L);
             boundarySample.workout.set(current);
             repository.insert(boundarySample);
-            sampleDifficulty = progress.segment.difficulty.get();
-            sampleInterval = program.getSegments().indexOf(progress.segment);
-            sampleIntervalStart = progress.startMeasurement.getDuration();
-            if (sampleDifficulty == Difficulty.REST) {
+            cursor = boundary;
+            recordedBoundary = true;
+            if (step.difficulty.get() == Difficulty.REST) {
                 completedRestSeconds += Math.max(0, boundary.getDuration() - progress.startMeasurement.getDuration());
                 completedRestDistance += Math.max(0, boundary.getDistance() - progress.startMeasurement.getDistance());
                 completedRestStrokes += Math.max(0, boundary.getStrokes() - progress.startMeasurement.getStrokes());
             }
             Segment next = program.getNextSegment(progress.segment);
             if (next == null) {
-                // A late packet may include rowing after the prescribed timed finish.
+                // A late packet may include rowing after the prescribed finish.
                 // Use the same boundary for live totals, saved averages and replay.
                 if (boundary != measurement) {
                     this.measurement = new Measurement(boundary);
@@ -973,11 +983,6 @@ public class Gym {
                 event = Event.PROGRAM_FINISHED;
             } else {
                 progress = new Progress(next, boundary);
-                if (boundary.getDuration() < measurement.getDuration()) {
-                    sampleDifficulty = next.difficulty.get();
-                    sampleInterval = program.getSegments().indexOf(next);
-                    sampleIntervalStart = boundary.getDuration();
-                }
                 event = Event.SEGMENT_CHANGED;
             }
         }
@@ -991,7 +996,12 @@ public class Gym {
             updateActiveTotals(current);
             mergeWorkout(current);
         }
-        if (seconds > 0) {
+        // The outgoing boundary owns its second. A raw reading with the same
+        // timestamp would replace it when history and replay collapse duplicates.
+        if (seconds > 0 && (!recordedBoundary || cursor.getDuration() < measurement.getDuration())) {
+            Difficulty sampleDifficulty = progress == null ? Difficulty.NONE : progress.segment.difficulty.get();
+            int sampleInterval = progress == null ? -1 : program.getSegments().indexOf(progress.segment);
+            int sampleIntervalStart = progress == null ? 0 : progress.startMeasurement.getDuration();
             for (seconds = Math.min(seconds, 10); seconds > 0; seconds--) {
                 Snapshot snapshot = new Snapshot(sampleDifficulty, measurement);
                 snapshot.intervalIndex.set(sampleInterval);
@@ -1004,12 +1014,13 @@ public class Gym {
         return event;
     }
 
-    private Measurement interpolateAtTime(Measurement before, Measurement after, int seconds) {
-        float fraction = after.getDuration() <= before.getDuration() ? 1f :
-                Math.max(0f, Math.min(1f, (seconds - before.getDuration()) /
-                        (float) (after.getDuration() - before.getDuration())));
+    private float fraction(int before, int after, int target) {
+        return after <= before ? 1f : Math.max(0f, Math.min(1f, (target - before) / (float) (after - before)));
+    }
+
+    private Measurement interpolate(Measurement before, Measurement after, float fraction) {
         Measurement result = new Measurement(after);
-        result.setDuration(seconds);
+        result.setDuration(before.getDuration() + Math.round((after.getDuration() - before.getDuration()) * fraction));
         result.setDistance(before.getDistance() + Math.round((after.getDistance() - before.getDistance()) * fraction));
         result.setStrokes(before.getStrokes() + Math.round((after.getStrokes() - before.getStrokes()) * fraction));
         result.setEnergy(before.getEnergy() + Math.round((after.getEnergy() - before.getEnergy()) * fraction));

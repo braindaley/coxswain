@@ -120,9 +120,9 @@ fun LiveRowScreen(
     @Suppress("UNUSED_VARIABLE") val keepCountdownAlive = countdownTick
     val restClock = remember(gym.sessionGeneration, activeSegment) { RestCountdown() }
     val visibleRest = rest?.let { value ->
-        if (value.remaining.contains(':')) {
-            val baseSeconds = (value.remaining.substringBefore(':').toIntOrNull() ?: 0) * 60 +
-                (value.remaining.substringAfter(':').toIntOrNull() ?: 0)
+        val duration = activeSegment?.duration?.get() ?: 0
+        if (duration > 0 && progress != null) {
+            val baseSeconds = (duration - progress.achieved()).coerceAtLeast(0)
             value.copy(remaining = formatClock(restClock.update(baseSeconds, gym.isPaused, android.os.SystemClock.elapsedRealtime())))
         } else value
     }

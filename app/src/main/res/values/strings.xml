@@ -674,7 +674,7 @@
     <string name="ui_chart_row">Row</string>
     <string name="ui_chart_accessibility">%1$s by clock time. %2$s.</string>
     <string name="ui_chart_intervals">Interval breakdown</string>
-    <string name="ui_chart_estimated_intervals">Step boundaries are reconstructed from program targets for this older recording.</string>
+    <string name="ui_chart_estimated_intervals">Some interval times or distances are estimates based on the recorded data and workout targets.</string>
     <string name="ui_chart_target">Target</string>
     <string name="ui_chart_target_difference">Average minus target</string>
     <string name="ui_average_heart_rate">Average heart rate</string>

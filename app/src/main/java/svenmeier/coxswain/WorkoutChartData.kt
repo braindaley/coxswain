@@ -5,6 +5,7 @@ import svenmeier.coxswain.gym.Segment
 import svenmeier.coxswain.gym.Snapshot
 import svenmeier.coxswain.gym.Workout
 import svenmeier.coxswain.gym.WorkoutDefinition
+import svenmeier.coxswain.gym.WorkoutStatus
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -122,13 +123,17 @@ internal class WorkoutChartData(workout: Workout, val statistics: WorkoutStatist
     val points: List<ResultPoint> = buildPoints()
     private val groupedPoints = points.groupBy { it.interval }
     private val phaseStarts = groupedPoints.values.map { it.first().intervalStart }.sorted()
-    val phases: List<ResultPhase> = groupedPoints.values.map { samples ->
+    private val recordedPhases = groupedPoints.values.map { samples ->
         val first = samples.first()
         ResultPhase(first.interval, first.intervalStart, statistics.duration.toFloat(),
             segments.getOrNull(first.interval), segments.getOrNull(first.interval)?.difficulty?.get()
                 ?: first.snapshot.difficulty.get(), inferred)
     }.sortedBy { it.start }.mapIndexed { index, phase ->
         phase.copy(end = phaseStarts.getOrNull(index + 1) ?: statistics.duration.toFloat())
+    }
+    private val recoveredMeters = recoverMissingMeters(workout)
+    val phases = recordedPhases.map { phase ->
+        if (phase.index in recoveredMeters) phase.copy(estimated = true) else phase
     }
     // Only the initial work step is eligible for startup exclusion.
     val startupEnd = findStartupEnd()
@@ -407,6 +412,56 @@ internal class WorkoutChartData(workout: Workout, val statistics: WorkoutStatist
         return (measure != ResultMeasure.PULSE && before.interval != current.interval) ||
             current.clock - before.clock - ((current.elapsed - before.elapsed) * 1000).toLong() > 2000L
     }
+    // Older recordings sometimes missed the final packet of a step. Reconcile
+    // only complete distance repeats with recorded boundaries and a saved work total.
+    private fun recoverMissingMeters(workout: Workout): Map<Int, Int> {
+        if (inferred || workout.status.get() != WorkoutStatus.COMPLETED ||
+            segments.size < 3 || segments.size % 2 == 0 ||
+            recordedPhases.map { it.index } != segments.indices.toList() ||
+            workout.planActiveDistance.get() == null) return emptyMap()
+        val work = segments.indices.step(2)
+        if (segments.indices.any { i ->
+                val step = segments[i]
+                if (i % 2 == 0) step.difficulty.get() == Difficulty.REST || step.distance.get() <= 0
+                else step.difficulty.get() != Difficulty.REST || step.duration.get() <= 0
+            }) return emptyMap()
+        if (work.sumOf { (recordedPhases[it].end - recordedPhases[it].start).roundToInt() }
+            != statistics.workSeconds) return emptyMap()
+
+        val ends = recordedPhases.map { phase ->
+            val last = groupedPoints.getValue(phase.index).last()
+            if (last.elapsed != phase.end) return emptyMap()
+            last.snapshot.distance.get()
+        }.toMutableList()
+        fun meters(i: Int) = ends[i] - (ends.getOrNull(i - 1) ?: 0)
+        if (work.sumOf { meters(it) } >= statistics.workMeters ||
+            ends.last() > workout.distance.get()) return emptyMap()
+        ends[ends.lastIndex] = workout.distance.get()
+        if (meters(ends.lastIndex) < segments.last().distance.get()) return emptyMap()
+
+        // The target is a lower bound and the first recovery reading is an upper
+        // bound. Distribute any ambiguous surplus in proportion to those gaps.
+        val capacity = mutableMapOf<Int, Int>()
+        for (i in work) {
+            if (i == ends.lastIndex || meters(i) >= segments[i].distance.get()) continue
+            ends[i] += segments[i].distance.get() - meters(i)
+            val limit = groupedPoints.getValue(i + 1).first().snapshot.distance.get()
+            if (limit < ends[i] || limit > ends[i + 1]) return emptyMap()
+            capacity[i] = limit - ends[i]
+        }
+        var surplus = statistics.workMeters - work.sumOf { meters(it) }
+        var available = capacity.values.sum()
+        if (surplus !in 0..available) return emptyMap()
+        for ((i, gap) in capacity) {
+            if (available == 0) break
+            val extra = (surplus.toDouble() * gap / available).roundToInt()
+            ends[i] += extra
+            surplus -= extra
+            available -= gap
+        }
+        return ends.indices.associateWith { meters(it) }
+    }
+
     fun intervalResult(phase: ResultPhase): IntervalResult {
         // Interpolate cumulative counters at boundaries; do not attribute rests to the work beside them.
         fun counterAt(time: Float, read: (Snapshot) -> Int): Float {
@@ -419,7 +474,7 @@ internal class WorkoutChartData(workout: Workout, val statistics: WorkoutStatist
             return from + (read(b.snapshot) - from) * ((time - fromTime) / (b.elapsed - fromTime).coerceAtLeast(.001f))
         }
         val seconds = (phase.end - phase.start).roundToInt().coerceAtLeast(0)
-        val meters = (counterAt(phase.end) { it.distance.get() } - counterAt(phase.start) { it.distance.get() }).roundToInt().coerceAtLeast(0)
+        val meters = recoveredMeters[phase.index] ?: (counterAt(phase.end) { it.distance.get() } - counterAt(phase.start) { it.distance.get() }).roundToInt().coerceAtLeast(0)
         val strokes = (counterAt(phase.end) { it.strokes.get() } - counterAt(phase.start) { it.strokes.get() }).roundToInt().coerceAtLeast(0)
         return IntervalResult(seconds, meters, if (meters > 0) (seconds * 500f / meters).roundToInt() else null,
             RecordedPowerStatistics(statistics.samples, phase.start, phase.end, workOnly = false).average,
