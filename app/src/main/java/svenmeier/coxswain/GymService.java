@@ -31,6 +31,7 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 
 import propoid.util.content.Preference;
+import svenmeier.coxswain.bluetooth.BluetoothHeart;
 import svenmeier.coxswain.gym.Measurement;
 import svenmeier.coxswain.gym.Program;
 import svenmeier.coxswain.motivator.DefaultMotivator;
@@ -180,9 +181,9 @@ public class GymService extends Service implements Gym.Listener, Rower.Callback,
         gym.connected = true;
         gym.connecting = false;
         gym.connectedRowerName = rower.getName();
-        if (this.heart != null) this.heart.destroy();
-        this.heart = Heart.create(GymService.this, rower.getMeasurement(), this);
-        gym.heartSourceName = this.heart.getClass().getSimpleName();
+        connectHeart();
+        // The base Heart reads from the rower itself and has no separate connection.
+        gym.setHeartRateRetry(heart.getClass() == Heart.class ? null : this::retryHeartRate);
 
         foreground.connected();
 
@@ -193,6 +194,21 @@ public class GymService extends Service implements Gym.Listener, Rower.Callback,
             rower.getMeasurement().reset();
 
             foreground.changed();
+        }
+    }
+
+    private void connectHeart() {
+        if (heart != null) heart.destroy();
+        heart = Heart.create(this, rower.getMeasurement(), this);
+        gym.heartSourceName = heart.getClass().getSimpleName();
+    }
+
+    private void retryHeartRate() {
+        if (rower == null || rower.getMeasurement().getPulse() > 0) return;
+        if (heart instanceof BluetoothHeart bluetooth) {
+            bluetooth.retry();
+        } else {
+            connectHeart();
         }
     }
 

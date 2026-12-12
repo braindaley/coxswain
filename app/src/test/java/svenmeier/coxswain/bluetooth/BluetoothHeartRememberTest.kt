@@ -96,6 +96,25 @@ class BluetoothHeartRememberTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(address,prefs.getString(key,null))
     }
+    @Test fun manualRetryBypassesBackoffAndProtectsTheNewStream() {
+        val measurement = Measurement()
+        val old = start(measurement)
+        shadowOf(old).gattCallback.onConnectionStateChange(old,133,BluetoothProfile.STATE_DISCONNECTED)
+        shadowOf(Looper.getMainLooper()).idle()
+        heart!!.retry()
+        val fresh = currentGatt()
+        assertNotSame(old,fresh)
+        assertEquals(address,fresh.device.address)
+        val characteristic = services(fresh)
+        shadowOf(fresh).gattCallback.onCharacteristicChanged(fresh,characteristic,byteArrayOf(0,99))
+        heart!!.retry() // The tile may still show a missing reading until the next UI tick.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
+        assertSame(fresh,currentGatt())
+        assertEquals(99,measurement.pulse)
+        assertEquals(2,shadowOf(old.device).bluetoothGatts.size)
+        assertNull(shadowOf(context).nextStartedActivity)
+    }
+
     @Test fun temporaryDisconnectDoesNotReopenPickerOrForgetWatch() {
         val gatt=start()
         shadowOf(gatt).gattCallback.onConnectionStateChange(gatt,0,BluetoothProfile.STATE_DISCONNECTED)

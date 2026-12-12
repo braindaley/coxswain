@@ -330,6 +330,27 @@ public class BluetoothHeart extends Heart {
 		}
 	}
 
+    @androidx.annotation.UiThread
+    public void retry() {
+        Connection current = connections.peek();
+        if (current == null) return;
+        if (current instanceof GattConnection client) {
+            synchronized (client) {
+                // A reading can arrive between drawing the tile and handling the tap.
+                if (client.receivedReading && !client.retrying) return;
+                // Retire even a pending automatic retry. Keep the selected address
+                // for this row, including when Remember was unchecked.
+                pop();
+                DiagnosticsLog.recordHeartEvent(context, "Manual heart-rate retry");
+                push(new GattConnection(client.address));
+            }
+        } else {
+            // The sensor picker or permission prompt may have been dismissed.
+            destroy();
+            push(new Permissions());
+        }
+    }
+
     private class GattConnection extends BlueWriter implements Connection, Runnable {
         private final String address;
         private BluetoothAdapter adapter;

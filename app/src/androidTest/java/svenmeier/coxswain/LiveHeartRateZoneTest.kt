@@ -21,12 +21,57 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import svenmeier.coxswain.compose.CoxswainTheme
 import svenmeier.coxswain.compose.workout.MetricCell
+import svenmeier.coxswain.compose.workout.LiveRowScreen
 import svenmeier.coxswain.gym.*
 import svenmeier.coxswain.view.ValueBinding
 
 @RunWith(AndroidJUnit4::class)
 class LiveHeartRateZoneTest {
     @get:Rule val compose=createComposeRule()
+    @Test fun missingHeartRateRetriesDuringRowAndEditStillOpensPicker() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val gym = Gym.instance(context)
+        val prefs = context.getSharedPreferences("live_row_display", android.content.Context.MODE_PRIVATE)
+        val before = prefs.getString("metric_bindings", null)
+        val wasConnected = gym.connected
+        var attempts = 0
+        var tick by mutableIntStateOf(0)
+        val tile = compose.onNodeWithContentDescription("HEART RATE ", substring = true)
+        try {
+            prefs.edit().putString("metric_bindings", "DURATION,DISTANCE,SPLIT,STROKE_RATE,POWER,PULSE").commit()
+            compose.runOnUiThread {
+                gym.select(Program.minutes("Retry test", 30, Difficulty.EASY))
+                gym.connected = true
+                gym.setHeartRateRetry { attempts++ }
+                gym.onMeasured(Measurement())
+            }
+            compose.setContent { CoxswainTheme { LiveRowScreen(gym, tick, {}, {}, {}) } }
+            compose.onNodeWithText("Tap to retry", substring = true).assertIsDisplayed()
+            tile.assertIsEnabled().performClick()
+            compose.onNodeWithText("Retrying…", substring = true).assertIsDisplayed()
+            tile.assertIsNotEnabled()
+            assertEquals(1, attempts)
+            compose.runOnUiThread {
+                gym.onMeasured(Measurement().apply { pulse = 105 })
+                tick++
+            }
+            compose.onNodeWithText("105").assertIsDisplayed()
+            tile.assertIsNotEnabled()
+            compose.runOnUiThread { gym.onMeasured(Measurement()); tick++ }
+            compose.onNodeWithText("Edit").performClick()
+            tile.performClick()
+            compose.onNodeWithText("Change metric 6").assertIsDisplayed()
+            assertEquals(1, attempts)
+        } finally {
+            compose.runOnUiThread {
+                gym.setHeartRateRetry(null)
+                gym.connected = wasConnected
+                gym.discard()
+            }
+            prefs.edit().putString("metric_bindings", before).commit()
+        }
+    }
+
     @Test fun liveZoneLabelUpdatesAndMissingPulseHasNoZone() = checkTile(false)
     @Test fun darkTileKeepsActualBpmEvenWhenAGoalVarianceWasProvided() = checkTile(true)
     private fun checkTile(dark:Boolean) {

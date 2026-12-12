@@ -390,6 +390,15 @@ fun MetricCell(
     val valueStr = if (binding == ValueBinding.PULSE) binding.format(context, rawValue, false)
         else displayValue ?: binding.format(context, heldValue, false)
     val (titleLabel, unitLabel) = getMetricTitleAndUnit(binding, context)
+    val canRetry = binding == ValueBinding.PULSE && !isEditing && gym.canRetryHeartRate()
+    var retrying by remember(gym.sessionGeneration, canRetry) { mutableStateOf(false) }
+    if (retrying) LaunchedEffect(Unit) {
+        delay(Gym.HEART_RETRY_DELAY_MS)
+        retrying = false
+    }
+    val retryLabel = if (canRetry) stringResource(
+        if (retrying) R.string.heart_retrying else R.string.heart_tap_to_retry
+    ) else null
 
     val heartZones = if (binding == ValueBinding.PULSE) remember(gym.current) {
         val frozen = gym.current?.heartRateZones?.get()
@@ -415,7 +424,13 @@ fun MetricCell(
                 Modifier.border(3.dp, Color(0xFF0B8FFF))
             } else Modifier
         )
-        .clickable(enabled = isEditing) { onClick() }
+        .clickable(
+            enabled = isEditing || (canRetry && !retrying),
+            onClickLabel = if (canRetry) stringResource(R.string.heart_retry_action) else null
+        ) {
+            if (isEditing) onClick()
+            else if (canRetry) retrying = gym.retryHeartRate()
+        }
         .semantics { contentDescription = accessibleDescription }
         .padding(horizontal = 8.dp, vertical = 10.dp)
 
@@ -439,7 +454,8 @@ fun MetricCell(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = zoneLabel?.let { "$it · BPM" } ?: displayLabel ?: buildString {
-                    append(if (unitLabel.isNotEmpty()) "$titleLabel · $unitLabel" else titleLabel)
+                    append(titleLabel)
+                    (retryLabel ?: unitLabel).takeIf { it.isNotEmpty() }?.let { append(" · $it") }
                     targetDescription?.let { append("\nTarget $it") }
                 },
                 style = MaterialTheme.typography.labelMedium.copy(

@@ -104,6 +104,28 @@ public class Gym {
     /** Human-readable name reported by the active rowing machine. */
     public volatile String connectedRowerName;
     public volatile String heartSourceName;
+    public static final long HEART_RETRY_DELAY_MS = 3000;
+    private Runnable heartRateRetry;
+    private long nextHeartRateRetry;
+
+    @UiThread
+    void setHeartRateRetry(Runnable retry) {
+        heartRateRetry = retry;
+        nextHeartRateRetry = 0;
+    }
+
+    public boolean canRetryHeartRate() {
+        return connected && heartRateRetry != null && measurement.getPulse() <= 0;
+    }
+
+    @UiThread
+    public boolean retryHeartRate() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (!canRetryHeartRate() || now < nextHeartRateRetry) return false;
+        nextHeartRateRetry = now + HEART_RETRY_DELAY_MS;
+        heartRateRetry.run();
+        return true;
+    }
 
     private long sessionGeneration;
 
@@ -724,6 +746,7 @@ public class Gym {
         connecting = false;
         connectedRowerName = null;
         heartSourceName = null;
+        setHeartRateRetry(null);
         if (hasActiveSession()) {
             pause();
         } else {

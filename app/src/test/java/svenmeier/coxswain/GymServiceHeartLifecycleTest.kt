@@ -15,6 +15,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import svenmeier.coxswain.bluetooth.BluetoothHeart
+import svenmeier.coxswain.gym.Measurement
 import java.time.Duration
 import java.util.ArrayDeque
 
@@ -41,11 +42,29 @@ class GymServiceHeartLifecycleTest {
             service.onStartCommand(Intent().putExtra(GymService.CONNECTOR_MOCK,true),0,1)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(4))
             val original=gatt()
+            val gym=Gym.instance(context)
+            val rower=GymService::class.java.getDeclaredField("rower").apply { isAccessible=true }
+            val transport=rower.get(service)
+            val generation=gym.sessionGeneration
+            assertTrue(gym.retryHeartRate())
+            val manual=gatt()
+            assertTrue(shadowOf(original).isClosed)
+            assertNotSame(original,manual)
+            assertFalse(gym.retryHeartRate())
+            assertSame(manual,gatt())
+            assertSame(transport,rower.get(service))
+            assertEquals(generation,gym.sessionGeneration)
+            assertTrue(gym.connected)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+            gym.onMeasured(Measurement().apply { pulse=104 })
+            assertFalse(gym.retryHeartRate())
+            assertSame(manual,gatt())
             service.onConnected() // The rower transport reconnects while the service stays alive.
             val replacement=gatt()
-            assertNotSame(original,replacement)
-            assertTrue(shadowOf(original).isClosed)
+            assertNotSame(manual,replacement)
+            assertTrue(shadowOf(manual).isClosed)
             controller.destroy();destroyed=true
+            assertFalse(gym.canRetryHeartRate())
             assertTrue(shadowOf(replacement).isClosed)
             val device=shadowOf(replacement.device)
             val attempts=device.bluetoothGatts.size
