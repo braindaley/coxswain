@@ -16,6 +16,26 @@ public class Heart {
 
 	private final Handler handler = new Handler();
     private boolean stopped;
+
+    public enum State { UNTRACKED, CONNECTING, RETRYING, RECONNECTING, READY_TO_RETRY, STREAMING }
+
+    private volatile int lastPulse;
+
+    public final int getLastPulse() {
+        return lastPulse;
+    }
+
+    private volatile State state = State.UNTRACKED;
+
+    public final State getState() {
+        return state;
+    }
+
+    protected final synchronized void setState(State next) {
+        if (stopped || state == next) return;
+        state = next;
+        handler.post(() -> callback.onHeartStateChanged(this));
+    }
 	
 	protected final Context context;
 
@@ -42,7 +62,8 @@ public class Heart {
 
     protected synchronized void onHeartRate(int heartRate) {
         if (stopped) return;
-		measurement.setPulse(heartRate);
+        lastPulse = heartRate;
+        measurement.setPulse(heartRate);
 
 		handler.post(new Runnable() {
 			@Override
@@ -67,5 +88,7 @@ public class Heart {
 
 	public interface Callback {
 		void onMeasurement(Measurement measurement);
+
+        default void onHeartStateChanged(Heart source) {}
 	}
 }

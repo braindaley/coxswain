@@ -54,9 +54,11 @@ public class BluetoothHeart extends Heart {
 	private ArrayDeque<Connection> connections = new ArrayDeque<>();
 
 	private Preference<String> devicePreference;
+    private int attempts;
 
 	public BluetoothHeart(Context context, Measurement measurement, Callback callback) {
 		super(context, measurement, callback);
+        setState(State.CONNECTING);
 
 		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR2) {
 			toast(context.getString(R.string.bluetooth_heart_no_bluetooth));
@@ -68,8 +70,10 @@ public class BluetoothHeart extends Heart {
 		push(new Permissions());
 	}
 
-	private void fireDisconnected() {
-	}
+	private void unavailable(String reason) {
+        DiagnosticsLog.recordHeartFailure(context, reason);
+        setState(State.READY_TO_RETRY);
+    }
 
 	@Override
 	public void destroy() {
@@ -123,6 +127,11 @@ public class BluetoothHeart extends Heart {
 		public void close() {
 			abortPermissions();
 		}
+
+        @Override
+        protected void onRejected() {
+            unavailable("Bluetooth permission denied");
+        }
 
 		@Override
 		protected void onPermissionsApproved() {
@@ -221,6 +230,7 @@ public class BluetoothHeart extends Heart {
 			adapter = manager.getAdapter();
 
 			if (adapter == null) {
+                unavailable("Bluetooth unavailable");
 				toast(context.getString(R.string.bluetooth_heart_no_bluetooth));
 				return;
 			}
@@ -236,7 +246,7 @@ public class BluetoothHeart extends Heart {
 			registered = true;
 
 			if (adapter.isEnabled() == false) {
-				adapter.enable();
+				unavailable("Bluetooth is switched off");
 			} else {
 				proceed();
 			}
@@ -250,7 +260,9 @@ public class BluetoothHeart extends Heart {
 					proceed();
 				}
 			} else if (state == BluetoothAdapter.STATE_OFF) {
-				fireDisconnected();
+                Connection current = connections.peek();
+                if (current instanceof GattConnection client) client.failed("Bluetooth is switched off");
+                else unavailable("Bluetooth is switched off");
 			}
 		}
 
@@ -300,7 +312,7 @@ public class BluetoothHeart extends Heart {
 			if (connections.peek() == this) {
 				String address = intent.getStringExtra(BluetoothActivity.DEVICE_ADDRESS);
 				if (address == null) {
-					fireDisconnected();
+					unavailable("Heart-rate sensor selection cancelled");
 				} else {
 					boolean remember = intent.getBooleanExtra(BluetoothActivity.DEVICE_REMEMBER, false);
 					if (remember) {
@@ -333,11 +345,12 @@ public class BluetoothHeart extends Heart {
     @androidx.annotation.UiThread
     public void retry() {
         Connection current = connections.peek();
-        if (current == null) return;
+        if (current == null || getState() != State.READY_TO_RETRY) return;
         if (current instanceof GattConnection client) {
             synchronized (client) {
                 // A reading can arrive between drawing the tile and handling the tap.
-                if (client.receivedReading && !client.retrying) return;
+                if (!client.retrying) return;
+                setState(State.RETRYING);
                 // Retire even a pending automatic retry. Keep the selected address
                 // for this row, including when Remember was unchecked.
                 pop();
@@ -346,6 +359,8 @@ public class BluetoothHeart extends Heart {
             }
         } else {
             // The sensor picker or permission prompt may have been dismissed.
+            setState(State.RETRYING);
+            DiagnosticsLog.recordHeartEvent(context, "Manual heart-rate setup retry");
             destroy();
             push(new Permissions());
         }
@@ -360,8 +375,8 @@ public class BluetoothHeart extends Heart {
         private boolean receivedReading;
         private boolean retrying;
         private String phase = "connecting";
-        private int attempt;
         private boolean discovering;
+        private long timeoutAt;
         private final Runnable rediscover = this::discoverServices;
         private final Runnable retry = this::startAttempt;
 
@@ -384,7 +399,8 @@ public class BluetoothHeart extends Heart {
 
         private void scheduleTimeout(int millis) {
             handler.removeCallbacks(this);
-            handler.postDelayed(this, millis);
+            timeoutAt = android.os.SystemClock.uptimeMillis() + millis;
+            handler.postAtTime(this, timeoutAt);
         }
         private int connectionTimeout() {
             return remembered() ? REMEMBERED_CONNECT_TIMEOUT_MILLIS : CONNECT_TIMEOUT_MILLIS;
@@ -393,7 +409,6 @@ public class BluetoothHeart extends Heart {
         @Override public synchronized void open() {
             BluetoothManager manager = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
             adapter = manager.getAdapter();
-            toast(context.getString(R.string.bluetooth_heart_connecting, address));
             startAttempt();
         }
 
@@ -402,8 +417,11 @@ public class BluetoothHeart extends Heart {
             retrying = false;
             receivedReading = false;
             phase = "connecting";
-            attempt++;
-            DiagnosticsLog.recordHeartEvent(context, "Attempt " + attempt + (remembered() ? ": connecting to saved sensor" : ": connecting to selected sensor"));
+            if (getState() != State.RETRYING) {
+                setState(attempts > 0 ? State.RECONNECTING : State.CONNECTING);
+            }
+            attempts++;
+            DiagnosticsLog.recordHeartEvent(context, "Attempt " + attempts + (remembered() ? ": connecting to saved sensor" : ": connecting to selected sensor"));
             if (!adapter.isEnabled()) {
                 failed("Bluetooth is switched off");
                 return;
@@ -425,7 +443,8 @@ public class BluetoothHeart extends Heart {
             handler.removeCallbacks(this);
             handler.removeCallbacks(rediscover);
             Log.w(Coxswain.TAG, "bluetooth heart: " + reason);
-            DiagnosticsLog.recordHeartFailure(context, reason + (remembered() ? " · Retrying saved sensor" : ""));
+            DiagnosticsLog.recordHeartFailure(context, reason + " · Attempt " + attempts + " · " + phase);
+            setState(receivedReading && remembered() ? State.RECONNECTING : State.READY_TO_RETRY);
             onHeartRate(0); // Never keep showing a cached BPM after the stream stops.
             handler.post(() -> {
                 synchronized (GattConnection.this) {
@@ -492,6 +511,7 @@ public class BluetoothHeart extends Heart {
             if (!active(gatt)) return;
             DiagnosticsLog.recordHeartEvent(context, "Watch services changed; refreshing heart-rate subscription");
             onHeartRate(0);
+            if (receivedReading) setState(State.RECONNECTING);
             // Android invalidates the service cache before this callback. Rediscover on
             // this connection so enabling watch sharing can recover without re-pairing.
             beginDiscovery();
@@ -506,6 +526,7 @@ public class BluetoothHeart extends Heart {
             }
             heartRateMeasurement = get(gatt, SERVICE_HEART_RATE, CHARACTERISTIC_HEART_RATE_MEASUREMENT);
             if (heartRateMeasurement == null) {
+                phase = "discovering services (waiting for heart-rate sharing)";
                 DiagnosticsLog.recordHeartEvent(context, "Heart-rate service not available yet; waiting for watch sharing");
                 handler.removeCallbacks(rediscover);
                 handler.postDelayed(rediscover, RETRY_MILLIS);
@@ -530,8 +551,7 @@ public class BluetoothHeart extends Heart {
         @Override public synchronized void onDescriptorWrite(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status) {
             if (!active(gatt)) return;
             super.onDescriptorWrite(gatt, descriptor, status);
-            if (heartRateMeasurement == null || descriptor.getCharacteristic() == null ||
-                    !descriptor.getCharacteristic().getUuid().equals(CHARACTERISTIC_HEART_RATE_MEASUREMENT)) return;
+            if (heartRateMeasurement == null || descriptor.getCharacteristic() != heartRateMeasurement) return;
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 failed("Heart-rate notification subscription failed (status " + status + ")");
                 return;
@@ -556,8 +576,7 @@ public class BluetoothHeart extends Heart {
         }
 
         private void handleReading(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, byte[] value) {
-            if (!active(gatt) || heartRateMeasurement == null ||
-                    !characteristic.getUuid().equals(CHARACTERISTIC_HEART_RATE_MEASUREMENT)) return;
+            if (!active(gatt) || heartRateMeasurement == null || characteristic != heartRateMeasurement) return;
             if (value == null || value.length < 2) return;
             boolean wide = (value[0] & 1) != 0;
             if (wide && value.length < 3) return;
@@ -566,9 +585,9 @@ public class BluetoothHeart extends Heart {
             if (bpm <= 0) return;
             if (!receivedReading) {
                 receivedReading = true;
+                setState(State.STREAMING);
                 phase = "receiving readings";
                 DiagnosticsLog.recordHeart(context, "Heart-rate readings received");
-                toast(context.getString(R.string.bluetooth_heart_connected, address));
             }
             onHeartRate(bpm);
             scheduleTimeout(READING_TIMEOUT_MILLIS);
@@ -585,9 +604,10 @@ public class BluetoothHeart extends Heart {
         }
 
         @Override public synchronized void run() {
-            if (adapter != null && !retrying) {
+            // A packet can renew the deadline while a queued timeout waits for this lock.
+            if (adapter != null && !retrying && android.os.SystemClock.uptimeMillis() >= timeoutAt) {
                 failed(receivedReading ? "Heart-rate readings stopped arriving" :
-                        "No heart-rate reading arrived: timed out while " + phase);
+                        "No heart-rate reading arrived before timeout");
             }
         }
     }

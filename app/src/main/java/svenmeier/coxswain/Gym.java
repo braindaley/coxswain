@@ -106,22 +106,45 @@ public class Gym {
     public static final long HEART_RETRY_DELAY_MS = 3000;
     private Runnable heartRateRetry;
     private long nextHeartRateRetry;
+    private int sensorPulse;
+    private Heart.State heartState = Heart.State.UNTRACKED;
+
+    public Heart.State getHeartState() {
+        return heartState;
+    }
+
+    // A paused workout or rejected rower packet can leave the recorded pulse frozen.
+    public int getLivePulse() {
+        return heartState == Heart.State.UNTRACKED ? measurement.getPulse() : sensorPulse;
+    }
+
+    @UiThread
+    void updateHeartState(Heart.State state, int pulse) {
+        int live = state == Heart.State.STREAMING ? pulse : 0;
+        if (heartState == state && sensorPulse == live) return;
+        heartState = state;
+        sensorPulse = live;
+        fireChanged(null);
+    }
 
     @UiThread
     void setHeartRateRetry(Runnable retry) {
         heartRateRetry = retry;
+        if (retry == null) heartState = Heart.State.UNTRACKED;
         nextHeartRateRetry = 0;
     }
 
     public boolean canRetryHeartRate() {
-        return connected && heartRateRetry != null && measurement.getPulse() <= 0;
+        return connected && heartRateRetry != null && getLivePulse() <= 0
+                && (heartState == Heart.State.READY_TO_RETRY || heartState == Heart.State.UNTRACKED);
     }
 
     @UiThread
     public boolean retryHeartRate() {
         long now = android.os.SystemClock.elapsedRealtime();
         if (!canRetryHeartRate() || now < nextHeartRateRetry) return false;
-        nextHeartRateRetry = now + HEART_RETRY_DELAY_MS;
+        // Only sensors without connection callbacks need a timed double-tap guard.
+        if (heartState == Heart.State.UNTRACKED) nextHeartRateRetry = now + HEART_RETRY_DELAY_MS;
         heartRateRetry.run();
         return true;
     }
@@ -746,8 +769,9 @@ public class Gym {
         connecting = false;
         connectedRowerName = null;
         heartSourceName = null;
+        if (heartState != Heart.State.UNTRACKED) measurement.setPulse(0);
         setHeartRateRetry(null);
-        if (hasActiveSession()) {
+        if (hasActiveSession() && !paused) {
             pause();
         } else {
             fireChanged(null);

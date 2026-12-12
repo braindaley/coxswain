@@ -214,6 +214,7 @@ public class GymService extends Service implements Gym.Listener, Rower.Callback,
 
             foreground.changed();
         }
+        onHeartStateChanged(heart);
     }
 
     private void connectHeart() {
@@ -222,12 +223,19 @@ public class GymService extends Service implements Gym.Listener, Rower.Callback,
         gym.heartSourceName = heart.getClass().getSimpleName();
     }
 
+    @Override
+    public void onHeartStateChanged(Heart source) {
+        if (source == heart && rower != null) gym.updateHeartState(source.getState(), source.getLastPulse());
+    }
+
     private void retryHeartRate() {
-        if (rower == null || rower.getMeasurement().getPulse() > 0) return;
+        if (rower == null) return;
         if (heart instanceof BluetoothHeart bluetooth) {
             bluetooth.retry();
-        } else {
+            onHeartStateChanged(bluetooth);
+        } else if (rower.getMeasurement().getPulse() <= 0) {
             connectHeart();
+            onHeartStateChanged(heart);
         }
     }
 
@@ -237,6 +245,7 @@ public class GymService extends Service implements Gym.Listener, Rower.Callback,
             return;
         }
 
+        if (heart instanceof BluetoothHeart) onHeartStateChanged(heart);
         Event event = gym.onMeasured(measurement);
         if (event == Event.REJECTED) {
             Log.d(Coxswain.TAG, "Ignoring inconsistent rower counters");

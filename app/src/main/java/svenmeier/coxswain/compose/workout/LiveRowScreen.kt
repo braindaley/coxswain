@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.text.rememberTextMeasurer
+import svenmeier.coxswain.Heart
 import svenmeier.coxswain.HeartRateZones
 import svenmeier.coxswain.heartZoneName
 import svenmeier.coxswain.trainingZoneTileColors
@@ -313,6 +314,7 @@ private fun MetricGrid(
     val exactSplit = gym.planGoalValue.takeIf { gym.planGoalKind in listOf("SPEED", "SPEED_PHASE") && it > 0 }
     val goal = targetBinding?.let { goalDisplay(it, active, feedbackMeasurement, gym.hasPlanRateCap(), exactSplit) }
     val target = goal?.target?.let { if (targetBinding == ValueBinding.STROKE_RATE && !it.endsWith("SPM")) "$it SPM" else it }
+    val heartState = gym.heartState
     val workAverageDisplay = remember(gym.sessionGeneration) { StrokePaceValue() }
     val workAverageSplit = workAverageDisplay.update(gym.getMeasurement(),getValueForBinding(ValueBinding.AVERAGE_SPLIT,gym))
     BoxWithConstraints(modifier.background(Color(0xFF31505D))) {
@@ -355,6 +357,7 @@ private fun MetricGrid(
                             isSelected = selectedSlotIndex == index,
                             onClick = { onMetricSelected(index) },
                             displayValue = values[index],
+                            heartState = heartState,
                             goalState = goal?.state.takeIf { binding == targetBinding && rawGoalValue(binding, feedbackMeasurement) > 0 },
                             targetDescription = target.takeIf { binding == targetBinding },
                             valueFontSize = sharedFontSize,
@@ -380,15 +383,19 @@ fun MetricCell(
     goalState: Int? = null,
     targetDescription: String? = null,
     valueFontSize: TextUnit = 52.sp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    heartState: Heart.State = gym.heartState
 ) {
     val context = LocalContext.current
     val rawValue = getValueForBinding(binding, gym)
     val workAverageDisplay = remember(gym.sessionGeneration,binding) { StrokePaceValue() }
     val heldValue = if (binding == ValueBinding.AVERAGE_SPLIT)
         workAverageDisplay.update(gym.getMeasurement(),rawValue) else rawValue
-    val valueStr = if (binding == ValueBinding.PULSE) binding.format(context, rawValue, false)
-        else displayValue ?: binding.format(context, heldValue, false)
+    val valueStr = when {
+        binding == ValueBinding.PULSE && rawValue <= 0 -> "—"
+        binding == ValueBinding.PULSE -> binding.format(context, rawValue, false)
+        else -> displayValue ?: binding.format(context, heldValue, false)
+    }
     val (titleLabel, unitLabel) = getMetricTitleAndUnit(binding, context)
     val canRetry = binding == ValueBinding.PULSE && !isEditing && gym.canRetryHeartRate()
     var retrying by remember(gym.sessionGeneration, canRetry) { mutableStateOf(false) }
@@ -396,16 +403,22 @@ fun MetricCell(
         delay(Gym.HEART_RETRY_DELAY_MS)
         retrying = false
     }
-    val retryLabel = if (canRetry) stringResource(
-        if (retrying) R.string.heart_retrying else R.string.heart_tap_to_retry
-    ) else null
+    val retryLabel = if (binding == ValueBinding.PULSE && !isEditing && rawValue <= 0) {
+        when {
+            retrying || heartState == Heart.State.RETRYING -> stringResource(R.string.heart_retrying)
+            heartState == Heart.State.CONNECTING -> stringResource(R.string.heart_connecting)
+            heartState == Heart.State.RECONNECTING -> stringResource(R.string.heart_reconnecting)
+            canRetry -> stringResource(R.string.heart_tap_to_retry)
+            else -> null
+        }
+    } else null
 
     val heartZones = if (binding == ValueBinding.PULSE) remember(gym.current) {
         val frozen = gym.current?.heartRateZones?.get()
         (HeartRateZones.decode(frozen) ?: HeartRateZones.decode(HeartRateZones.freeze(context)))?.asTraining()?.takeIf { it.maximum == null || it.maximumConfirmed || it.age != null }
     } else null
-    val heartZone = heartZones?.zone(gym.getMeasurement().pulse.toFloat())
-    val belowZone = heartZones?.belowTraining(gym.getMeasurement().pulse) == true
+    val heartZone = heartZones?.zone(rawValue.toFloat())
+    val belowZone = heartZones?.belowTraining(rawValue) == true
     val zoneLabel = if (heartZone != null) stringResource(if(belowZone) R.string.hr_below_zone1 else heartZoneName(heartZone,true)) else null
     val cellColor = if (binding == ValueBinding.PULSE) {
         if (heartZone != null && !belowZone) trainingZoneTileColors[heartZone] else Color(0xFF042C3D)
@@ -416,7 +429,7 @@ fun MetricCell(
     }
     val accessibleDescription = (if (goalState != null && targetDescription != null) {
         "$titleLabel $valueStr, target $targetDescription"
-    } else "$titleLabel $valueStr") + (zoneLabel?.let { ", $it" } ?: "")
+    } else "$titleLabel $valueStr") + (retryLabel?.let { ", $it" } ?: "") + (zoneLabel?.let { ", $it" } ?: "")
     val cellModifier = modifier
         .background(cellColor)
         .then(
@@ -429,7 +442,9 @@ fun MetricCell(
             onClickLabel = if (canRetry) stringResource(R.string.heart_retry_action) else null
         ) {
             if (isEditing) onClick()
-            else if (canRetry) retrying = gym.retryHeartRate()
+            else if (canRetry && gym.retryHeartRate()) {
+                retrying = heartState == Heart.State.UNTRACKED
+            }
         }
         .semantics { contentDescription = accessibleDescription }
         .padding(horizontal = 8.dp, vertical = 10.dp)
@@ -890,7 +905,7 @@ internal fun getValueForBinding(binding: ValueBinding, gym: Gym): Int {
         ValueBinding.STROKES -> m.strokes
         ValueBinding.ENERGY -> m.energy
         ValueBinding.SPEED -> m.speed
-        ValueBinding.PULSE -> m.pulse
+        ValueBinding.PULSE -> gym.livePulse
         ValueBinding.STROKE_RATE -> m.strokeRate
         ValueBinding.POWER -> m.power
         ValueBinding.STROKE_RATIO -> m.strokeRatio

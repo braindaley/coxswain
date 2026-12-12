@@ -439,6 +439,8 @@
 
     <string name="bluetooth_heart">Heart rate sensor</string>
     <string name="heart_tap_to_retry">Tap to retry</string>
+    <string name="heart_connecting">Connecting…</string>
+    <string name="heart_reconnecting">Reconnecting…</string>
     <string name="heart_retrying">Retrying…</string>
     <string name="heart_retry_action">Reconnect heart rate sensor</string>
     <string name="bluetooth_heart_no_bluetooth">Bluetooth not available</string>
