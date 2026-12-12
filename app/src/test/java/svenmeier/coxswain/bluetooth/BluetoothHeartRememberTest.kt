@@ -57,6 +57,11 @@ class BluetoothHeartRememberTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
     private fun services(gatt: BluetoothGatt, allowNotifications: Boolean = true): BluetoothGattCharacteristic {
+        val characteristic = installServices(gatt, allowNotifications)
+        shadowOf(gatt).gattCallback.onConnectionStateChange(gatt,BluetoothGatt.GATT_SUCCESS,BluetoothProfile.STATE_CONNECTED)
+        return characteristic
+    }
+    private fun installServices(gatt: BluetoothGatt, allowNotifications: Boolean = true): BluetoothGattCharacteristic {
         val service=BluetoothGattService(BlueWriter.SERVICE_HEART_RATE,BluetoothGattService.SERVICE_TYPE_PRIMARY)
         val characteristic=BluetoothGattCharacteristic(BlueWriter.CHARACTERISTIC_HEART_RATE_MEASUREMENT,
             BluetoothGattCharacteristic.PROPERTY_NOTIFY,BluetoothGattCharacteristic.PERMISSION_READ)
@@ -65,7 +70,6 @@ class BluetoothHeartRememberTest {
         service.addCharacteristic(characteristic)
         shadowOf(gatt).addDiscoverableService(service)
         if (allowNotifications) shadowOf(gatt).allowCharacteristicNotification(characteristic)
-        shadowOf(gatt).gattCallback.onConnectionStateChange(gatt,BluetoothGatt.GATT_SUCCESS,BluetoothProfile.STATE_CONNECTED)
         return characteristic
     }
     @Test fun reopenedPickerShowsRememberChecked() {
@@ -136,7 +140,7 @@ class BluetoothHeartRememberTest {
         val gatt=start()
         services(gatt)
         assertFalse(DiagnosticsLog.latest(context).contains("Heart-rate readings received"))
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(21))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(51))
         assertTrue(shadowOf(gatt).isClosed)
         assertNotSame(gatt,currentGatt())
         assertNull(shadowOf(context).nextStartedActivity)
@@ -201,7 +205,7 @@ class BluetoothHeartRememberTest {
         callback.onCharacteristicChanged(gatt,characteristic,byteArrayOf(1,44))
         callback.onCharacteristicChanged(gatt,characteristic,byteArrayOf(0,0))
         assertEquals(0,measurement.pulse)
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(16))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(46))
         assertTrue(shadowOf(gatt).isClosed)
     }
 
@@ -232,5 +236,85 @@ class BluetoothHeartRememberTest {
         DiagnosticsLog.record(context,"Rower connection was lost")
         assertTrue(DiagnosticsLog.latest(context).contains("status 133"))
         assertTrue(DiagnosticsLog.latest(context).contains("Rower connection was lost"))
+    }
+
+    @Test fun subscribedWatchHasTimeToProduceFirstReadingWithoutRepeatedDisconnects() {
+        val measurement=Measurement()
+        val gatt=start(measurement)
+        val characteristic=services(gatt)
+        val callback=shadowOf(gatt).gattCallback
+        callback.onDescriptorWrite(gatt,
+            characteristic.getDescriptor(BlueWriter.CLIENT_CHARACTERISTIC_DESCRIPTOR),BluetoothGatt.GATT_SUCCESS)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(35))
+        assertFalse(shadowOf(gatt).isClosed)
+        callback.onCharacteristicChanged(gatt,characteristic,byteArrayOf(0,105))
+        assertEquals(105,measurement.pulse)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10))
+        assertFalse(shadowOf(gatt).isClosed)
+    }
+
+    @Test fun subscribedWatchWithoutAnyReadingStillTimesOutWithSpecificReason() {
+        val gatt=start()
+        val characteristic=services(gatt)
+        shadowOf(gatt).gattCallback.onDescriptorWrite(gatt,
+            characteristic.getDescriptor(BlueWriter.CLIENT_CHARACTERISTIC_DESCRIPTOR),BluetoothGatt.GATT_SUCCESS)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(46))
+        assertTrue(shadowOf(gatt).isClosed)
+        assertTrue(DiagnosticsLog.latest(context).contains("waiting for first reading"))
+    }
+
+    @Test fun enablingSharingAfterConnectionCanDiscoverServiceWithoutReconnecting() {
+        val measurement=Measurement()
+        val gatt=start(measurement)
+        // The watch exposes other services before heart-rate sharing is ready.
+        shadowOf(gatt).addDiscoverableService(BluetoothGattService(BlueWriter.SERVICE_BATTERY,
+            BluetoothGattService.SERVICE_TYPE_PRIMARY))
+        shadowOf(gatt).gattCallback.onConnectionStateChange(gatt,0,BluetoothProfile.STATE_CONNECTED)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(16))
+        assertFalse(shadowOf(gatt).isClosed)
+        val characteristic=installServices(gatt)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+        shadowOf(gatt).gattCallback.onCharacteristicChanged(gatt,characteristic,byteArrayOf(0,110))
+        assertEquals(110,measurement.pulse)
+        assertSame(gatt,currentGatt())
+    }
+
+    @Test fun changedServicesRefreshSubscriptionAndIgnoreCallbacksAfterShutdown() {
+        val measurement=Measurement()
+        val gatt=start(measurement)
+        val characteristic=services(gatt)
+        val callback=shadowOf(gatt).gattCallback
+        callback.onCharacteristicChanged(gatt,characteristic,byteArrayOf(0,100))
+        callback.onServiceChanged(gatt)
+        assertEquals(0,measurement.pulse)
+        callback.onCharacteristicChanged(gatt,characteristic,byteArrayOf(0,115))
+        assertEquals(115,measurement.pulse)
+        heart!!.destroy()
+        callback.onServiceChanged(gatt)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(61))
+        assertTrue(shadowOf(gatt).isClosed)
+        assertEquals(0,measurement.pulse)
+    }
+
+    @Test fun missingServiceWaitIsBoundedAndShutdownCancelsPendingRediscovery() {
+        val gatt=start()
+        fun exposeBatteryOnly(connection: BluetoothGatt) {
+            shadowOf(connection).addDiscoverableService(BluetoothGattService(BlueWriter.SERVICE_BATTERY,
+                BluetoothGattService.SERVICE_TYPE_PRIMARY))
+            shadowOf(connection).gattCallback.onConnectionStateChange(connection,0,BluetoothProfile.STATE_CONNECTED)
+        }
+        exposeBatteryOnly(gatt)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31))
+        assertTrue(shadowOf(gatt).isClosed)
+        assertTrue(DiagnosticsLog.latest(context).contains("discovering services"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+        val next=currentGatt()
+        exposeBatteryOnly(next)
+        val attempts=shadowOf(next.device).bluetoothGatts.size
+        heart!!.destroy()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(61))
+        assertTrue(shadowOf(next).isClosed)
+        assertEquals(attempts,shadowOf(next.device).bluetoothGatts.size)
+        assertNull(shadowOf(context).nextStartedActivity)
     }
 }

@@ -44,6 +44,8 @@ public class BluetoothHeart extends Heart {
     private static final int REMEMBERED_CONNECT_TIMEOUT_MILLIS = 15000;
     private static final int RETRY_MILLIS = 5000;
     private static final int READING_TIMEOUT_MILLIS = 15000;
+    private static final int SERVICE_TIMEOUT_MILLIS = 30000;
+    private static final int FIRST_READING_TIMEOUT_MILLIS = 45000;
 
 	private static final int BATTERY_LEVEL_NOTIFICATION_THRESHOLD = 25;
 
@@ -336,6 +338,10 @@ public class BluetoothHeart extends Heart {
         private BluetoothGattCharacteristic batteryLevel;
         private boolean receivedReading;
         private boolean retrying;
+        private String phase = "connecting";
+        private int attempt;
+        private boolean discovering;
+        private final Runnable rediscover = this::discoverServices;
         private final Runnable retry = this::startAttempt;
 
         private GattConnection(String address) { this.address = address; }
@@ -374,6 +380,9 @@ public class BluetoothHeart extends Heart {
             if (adapter == null || connections.peek() != this) return;
             retrying = false;
             receivedReading = false;
+            phase = "connecting";
+            attempt++;
+            DiagnosticsLog.recordHeartEvent(context, "Attempt " + attempt + (remembered() ? ": connecting to saved sensor" : ": connecting to selected sensor"));
             if (!adapter.isEnabled()) {
                 failed("Bluetooth is switched off");
                 return;
@@ -393,8 +402,9 @@ public class BluetoothHeart extends Heart {
             if (adapter == null || retrying) return;
             retrying = true;
             handler.removeCallbacks(this);
+            handler.removeCallbacks(rediscover);
             Log.w(Coxswain.TAG, "bluetooth heart: " + reason);
-            DiagnosticsLog.recordHeart(context, reason + (remembered() ? " · Retrying saved sensor" : ""));
+            DiagnosticsLog.recordHeartFailure(context, reason + (remembered() ? " · Retrying saved sensor" : ""));
             onHeartRate(0); // Never keep showing a cached BPM after the stream stops.
             handler.post(() -> {
                 synchronized (GattConnection.this) {
@@ -408,17 +418,21 @@ public class BluetoothHeart extends Heart {
 
         private void releaseGatt() {
             if (connected != null) {
+                connected.disconnect();
                 connected.close();
                 connected = null;
             }
             heartRateMeasurement = null;
             batteryLevel = null;
+            discovering = false;
             clearRequests();
         }
 
         @Override public synchronized void close() {
             handler.removeCallbacks(this);
             handler.removeCallbacks(retry);
+            handler.removeCallbacks(rediscover);
+            DiagnosticsLog.recordHeartEvent(context, "Heart-rate connection closed");
             adapter = null;
             releaseGatt();
             onHeartRate(0);
@@ -429,23 +443,51 @@ public class BluetoothHeart extends Heart {
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 failed("Heart-rate connection failed (status " + status + ")");
             } else if (newState == BluetoothProfile.STATE_CONNECTED) {
-                Log.d(Coxswain.TAG, "bluetooth heart discovering services");
-                scheduleTimeout(connectionTimeout());
-                if (!gatt.discoverServices()) failed("Heart-rate service discovery could not start");
+                beginDiscovery();
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 failed("Heart-rate connection was lost");
             }
         }
 
+        private void beginDiscovery() {
+            handler.removeCallbacks(rediscover);
+            receivedReading = false;
+            heartRateMeasurement = null;
+            batteryLevel = null;
+            clearRequests();
+            phase = "discovering services";
+            DiagnosticsLog.recordHeartEvent(context, "Watch connected; discovering heart-rate service");
+            scheduleTimeout(SERVICE_TIMEOUT_MILLIS);
+            discoverServices();
+        }
+
+        private synchronized void discoverServices() {
+            if (!active(connected) || connected == null || discovering) return;
+            discovering = true;
+            if (!connected.discoverServices()) failed("Heart-rate service discovery could not start");
+        }
+
+        @Override public synchronized void onServiceChanged(BluetoothGatt gatt) {
+            if (!active(gatt)) return;
+            DiagnosticsLog.recordHeartEvent(context, "Watch services changed; refreshing heart-rate subscription");
+            onHeartRate(0);
+            // Android invalidates the service cache before this callback. Rediscover on
+            // this connection so enabling watch sharing can recover without re-pairing.
+            beginDiscovery();
+        }
+
         @Override public synchronized void onServicesDiscovered(BluetoothGatt gatt, int status) {
             if (!active(gatt)) return;
+            discovering = false;
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 failed("Heart-rate service discovery failed (status " + status + ")");
                 return;
             }
             heartRateMeasurement = get(gatt, SERVICE_HEART_RATE, CHARACTERISTIC_HEART_RATE_MEASUREMENT);
             if (heartRateMeasurement == null) {
-                failed("Heart-rate sharing service was not found");
+                DiagnosticsLog.recordHeartEvent(context, "Heart-rate service not available yet; waiting for watch sharing");
+                handler.removeCallbacks(rediscover);
+                handler.postDelayed(rediscover, RETRY_MILLIS);
                 return;
             }
             batteryLevel = get(gatt, SERVICE_BATTERY, CHARACTERISTIC_BATTERY_LEVEL);
@@ -454,6 +496,9 @@ public class BluetoothHeart extends Heart {
                 failed("Heart-rate notifications could not be enabled");
                 return;
             }
+            handler.removeCallbacks(rediscover);
+            phase = "enabling notifications";
+            DiagnosticsLog.recordHeartEvent(context, "Heart-rate service found; enabling notifications");
             scheduleTimeout(connectionTimeout());
             descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
             if (!gatt.writeDescriptor(descriptor)) failed("Heart-rate notification subscription could not start");
@@ -471,7 +516,11 @@ public class BluetoothHeart extends Heart {
                 return;
             }
             Log.d(Coxswain.TAG, "bluetooth heart subscribed; waiting for readings");
-            if (!receivedReading) scheduleTimeout(connectionTimeout());
+            if (!receivedReading) {
+                phase = "waiting for first reading";
+                DiagnosticsLog.recordHeartEvent(context, "Subscribed; waiting for first heart-rate reading");
+                scheduleTimeout(FIRST_READING_TIMEOUT_MILLIS);
+            }
             if (batteryLevel != null) read(gatt, batteryLevel);
         }
 
@@ -496,6 +545,7 @@ public class BluetoothHeart extends Heart {
             if (bpm <= 0) return;
             if (!receivedReading) {
                 receivedReading = true;
+                phase = "receiving readings";
                 DiagnosticsLog.recordHeart(context, "Heart-rate readings received");
                 toast(context.getString(R.string.bluetooth_heart_connected, address));
             }
@@ -516,7 +566,7 @@ public class BluetoothHeart extends Heart {
         @Override public synchronized void run() {
             if (adapter != null && !retrying) {
                 failed(receivedReading ? "Heart-rate readings stopped arriving" :
-                        "No heart-rate reading arrived before the connection timed out");
+                        "No heart-rate reading arrived: timed out while " + phase);
             }
         }
     }

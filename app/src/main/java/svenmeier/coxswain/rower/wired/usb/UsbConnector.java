@@ -51,11 +51,19 @@ public class UsbConnector extends BroadcastReceiver {
 	 */
 	public void connect(UsbDevice device) {
 
-		PendingIntent intent = PendingIntent.getBroadcast(context, 0, new Intent(DEVICE_CONNECT), Coxswain.pendingIntentFlagMutable(0));
+		PendingIntent intent = permissionIntent(context);
 
 		manager.requestPermission(device, intent);
 		
 	}
+
+    static PendingIntent permissionIntent(Context context) {
+        // USB permission results add extras, so this must stay mutable. Target our
+        // package explicitly: Android 14+ rejects mutable implicit intents.
+        return PendingIntent.getBroadcast(context, 0,
+                new Intent(DEVICE_CONNECT).setPackage(context.getPackageName()),
+                Coxswain.pendingIntentFlagMutable(0));
+    }
 
 	@Override
 	public void onReceive(Context context, Intent intent) {
