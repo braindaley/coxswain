@@ -16,7 +16,7 @@ public final class IntervalRailReplay {
         this.samples = new ArrayList<>(recordings);
         duration = Math.max(0, workout.duration.get());
         times = new float[samples.size() + 1];
-        boolean timed = !samples.isEmpty() && samples.stream().allMatch(s -> s.duration.get() > 0);
+        boolean timed = !samples.isEmpty() && samples.stream().allMatch(s -> s.duration.get() != null && s.duration.get() > 0);
         for (int i = 0; i < samples.size(); i++) {
             times[i + 1] = Math.max(times[i], Math.min(duration,
                     timed ? samples.get(i).duration.get() : duration * (i + 1f) / samples.size()));
@@ -26,8 +26,9 @@ public final class IntervalRailReplay {
         starts[0] = 0;
         // New recordings preserve the actual start of each interval, including delayed packets.
         if (timed) for (Snapshot sample : samples) {
-            int index = sample.intervalIndex.get();
-            int start = sample.intervalStart.get();
+            Integer index = sample.intervalIndex.get();
+            Integer start = sample.intervalStart.get();
+            if (index == null || start == null) continue;
             if (index > 0 && index < starts.length && start >= 0 && start <= sample.duration.get()) {
                 if (Float.isNaN(starts[index])) starts[index] = start;
                 else starts[index] = Math.min(starts[index], start);
@@ -61,11 +62,23 @@ public final class IntervalRailReplay {
         }
     }
 
+    /** Use the same transition instant for the label and the marker. */
+    public int intervalAt(float seconds) {
+        if (seconds < 0 || seconds >= duration) return -1;
+        int index = 0;
+        while (index + 1 < starts.length && seconds >= starts[index + 1]) index++;
+        return index;
+    }
+
+    public boolean restingAt(float seconds) {
+        int index = intervalAt(seconds);
+        return index >= 0 && program.getSegment(index).difficulty.get() == Difficulty.REST;
+    }
+
     public float progressAt(float seconds) {
         if (seconds <= 0 || duration <= 0) return 0;
         if (seconds >= duration) return 1;
-        int index = 0;
-        while (index + 1 < starts.length && seconds >= starts[index + 1]) index++;
+        int index = intervalAt(seconds);
         Segment segment = program.getSegment(index);
         float fraction;
         if (samples.isEmpty()) {

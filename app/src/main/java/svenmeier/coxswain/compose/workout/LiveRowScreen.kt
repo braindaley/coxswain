@@ -104,6 +104,7 @@ fun LiveRowScreen(
         gym.program != null -> gym.program.name.get()?.uppercase() ?: "WORKOUT"
         else -> "FREE ROW"
     }
+    val comparison = liveRaceComparison(gym)
     val raw = gym.getMeasurement()
     // The rower clock may freeze along with the distance counter. Expire the
     // displayed pace even if no further monitor packets arrive.
@@ -288,13 +289,14 @@ fun LiveRowScreen(
                         metrics = activeMetrics, gym = gym, refreshTick = refreshTick,
                         feedbackMeasurement = feedbackMeasurement,
                         workAverageSplit = workAverageSplit,
+                        comparison = comparison,
                         isEditing = isEditingDisplay,
                         selectedSlotIndex = selectedSlotIndex,
                         onMetricSelected = { selectedSlotIndex = it },
                         modifier = Modifier.weight(1f).fillMaxWidth()
                     )
                 }
-                LiveRowStatus(gym, visibleRest, refreshTick, feedbackMeasurement, activeMetrics)
+                LiveRowStatus(gym, visibleRest, refreshTick, feedbackMeasurement, activeMetrics, comparison)
             }
         }
     }
@@ -338,6 +340,7 @@ private fun MetricGrid(
     refreshTick: Int,
     feedbackMeasurement: Measurement,
     workAverageSplit: Int,
+    comparison: LiveRaceComparison?,
     isEditing: Boolean,
     selectedSlotIndex: Int,
     onMetricSelected: (Int) -> Unit,
@@ -358,6 +361,10 @@ private fun MetricGrid(
         val density = LocalDensity.current
         val textMeasurer = rememberTextMeasurer()
         val values = metrics.map { binding ->
+            if (binding == ValueBinding.DELTA_DISTANCE || binding == ValueBinding.DELTA_DURATION) {
+                val delta = if (binding == ValueBinding.DELTA_DISTANCE) comparison?.meters else comparison?.seconds
+                return@map delta?.let { formatMetricValue(binding, it, context) } ?: "—"
+            }
             val rawValue = if (binding == ValueBinding.AVERAGE_SPLIT) workAverageSplit
             else if (binding == ValueBinding.SPEED) feedbackMeasurement.speed
             else if (binding == targetBinding) when (binding) {
@@ -421,7 +428,7 @@ fun MetricCell(
     heartState: Heart.State = gym.heartState
 ) {
     val context = LocalContext.current
-    val rawValue = getValueForBinding(binding, gym)
+    val rawValue = if (displayValue == null || binding == ValueBinding.PULSE) getValueForBinding(binding, gym) else 0
     val valueStr = when {
         binding == ValueBinding.PULSE && rawValue <= 0 -> "—"
         binding == ValueBinding.PULSE -> binding.format(context, rawValue, false)
@@ -594,22 +601,18 @@ internal fun SideProgressRail(gym: Gym, refreshTick: Int, modifier: Modifier) {
 }
 
 @Composable
-internal fun LiveRowStatus(gym: Gym, rest: RestDisplay?, refreshTick: Int, displayMeasurement: Measurement? = null, metrics: List<ValueBinding> = emptyList()) {
+internal fun LiveRowStatus(
+    gym: Gym,
+    rest: RestDisplay?,
+    refreshTick: Int,
+    displayMeasurement: Measurement? = null,
+    metrics: List<ValueBinding> = emptyList(),
+    race: LiveRaceComparison? = liveRaceComparison(gym)
+) {
     @Suppress("UNUSED_VARIABLE") val refresh = refreshTick
     val segments = gym.program?.getSegments().orEmpty()
     val active = gym.progress?.segment ?: segments.firstOrNull()
     val index = segments.indexOfFirst { it === active }.coerceAtLeast(0)
-    val race = gym.pace?.let { raceDisplay(gym.getRaceMeasurement(), it, gym.program, gym.getPaceDistanceAt(gym.getMeasurement().duration), gym.getPaceScoringDistance()) }
-    val reference = if (gym.pace != null) {
-        remember(gym.pace, gym.program) {
-            val best = gym.pace!!
-            val definition = gym.program ?: WorkoutDefinition.thaw(best.programDefinition.get())
-            val seconds = if (definition != null) gym.resultSeconds(best, definition) else best.duration.get().toFloat()
-            Triple(definition, seconds, formatRaceReferenceValue(definition, gym.paceScoringDistance, seconds.roundToInt()))
-        }
-    } else null
-    val referenceValue = reference?.third.orEmpty()
-    val finishReadout = reference?.let { raceFinishReadout(it.first, gym.getMeasurement().duration, it.second) }
     val measurement = displayMeasurement ?: if (gym.isPaused || rest != null) Measurement() else {
         val smoother = remember(gym.sessionGeneration, active) {
             LiveGoalSmoother(gym.progress?.startMeasurement ?: Measurement())
@@ -637,8 +640,7 @@ internal fun LiveRowStatus(gym: Gym, rest: RestDisplay?, refreshTick: Int, displ
         rest != null -> rest.next.substringBefore(" · ")
         planTracking != null -> planTracking
         targetFocus -> feedback?.substringAfter(" · ") ?: "On target"
-        race != null && finishReadout != null -> finishReadout
-        race != null -> "${kotlin.math.abs(race.leadMeters)} m ${if (race.leadMeters >= 0) "ahead" else "behind"}"
+        race != null -> race.message
         active == null -> "Find your rhythm"
         active.duration.get() > 0 && segments.size == 1 -> "${((gym.progress?.completion() ?: 0f) * 100).toInt().coerceIn(0, 100)}% complete"
         active.duration.get() > 0 -> "${formatClock(getValueForBinding(ValueBinding.DURATION, gym))} remaining"
@@ -649,7 +651,7 @@ internal fun LiveRowStatus(gym: Gym, rest: RestDisplay?, refreshTick: Int, displ
     }
     val detail = when {
         rest != null -> rest.next.substringAfter(" · ", "Interval ${rest.position} of ${rest.total}")
-        race != null -> "${if (gym.isPlanSession) "Plan reference" else "Your best"} · ${referenceValue}"
+        race != null -> race.savedState
         segments.size > 1 -> "Interval ${index + 1} of ${segments.size}"
         active != null && active.distance.get() > 0 -> {
             val remaining = getValueForBinding(ValueBinding.DISTANCE, gym)
@@ -674,16 +676,21 @@ internal fun LiveRowStatus(gym: Gym, rest: RestDisplay?, refreshTick: Int, displ
                 style = TextStyle(fontSize = 56.sp, fontWeight = FontWeight.Bold)).size.width.coerceAtLeast(1)
             val width = with(density) { maxWidth.toPx() }
             val font = (56f * (width / measured).coerceAtMost(1f)).sp
+            val lead = race?.meters ?: 0
             Text(primary, color = if (targetFocus || rest == null && planTracking != null && feedback != null) {
                 if (goal?.state == -1) Color(0xFFFF8A80) else Color(0xFF6DE0A8)
-            } else if (race == null) Color.White else if (finishReadout == null && race.leadMeters >= 0) Color(0xFF6DE0A8) else Color(0xFFFF8A80),
+            } else when {
+                lead == 0 || rest != null || gym.isPaused -> Color.White
+                lead > 0 -> Color(0xFF6DE0A8)
+                else -> Color(0xFFFF8A80)
+            },
                 fontSize = font, lineHeight = font * 1.1f, fontWeight = FontWeight.Bold,
                 maxLines = 1, softWrap = false)
         }
         if (race != null) {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("━ Live row", color = Color(0xFF83D7FF), fontSize = 15.sp, maxLines = 1)
-                Text("━ ${if (gym.isPlanSession) "Previous row" else "Saved best"}",
+                Text("━ Saved · ${race.savedState}",
                     color = Color(0xFFFFCD72), fontSize = 15.sp, maxLines = 1)
             }
         } else {
@@ -789,7 +796,7 @@ private fun getMetricTitleAndUnit(binding: ValueBinding, context: Context): Pair
         ValueBinding.STROKE_RATIO -> "RHYTHM" to "RECOVERY / DRIVE"
         ValueBinding.TIME -> "TIME" to "CLOCK"
         ValueBinding.DELTA_DISTANCE -> "DISTANCE DELTA" to "M"
-        ValueBinding.DELTA_DURATION -> "TIME DELTA" to "S"
+        ValueBinding.DELTA_DURATION -> "TIME DELTA" to "M:SS"
         else -> context.getString(binding.label).uppercase() to ""
     }
 }
@@ -915,8 +922,8 @@ internal fun raceDisplay(current: Measurement, pace: Workout, program: Program?,
     return RaceDisplay(
         (current.distance.toFloat() / target).coerceIn(0f, 1f),
         (expectedDistance / target).coerceIn(0f, 1f),
-        current.distance - expectedDistance.toInt(),
-        expectedDistance.toInt()
+        (current.distance - expectedDistance).roundToInt(),
+        expectedDistance.roundToInt()
     )
 }
 
@@ -958,18 +965,8 @@ internal fun getValueForBinding(binding: ValueBinding, gym: Gym): Int {
             val meters = gym.planLiveDistance
             if (meters > 0) (gym.planActiveSeconds * 500.0 / meters).roundToInt() else 0
         }
-        ValueBinding.DELTA_DISTANCE -> {
-            val pace = gym.pace
-            if (pace != null && pace.duration.get() > 0) {
-                gym.getPlanLiveDistance() - gym.getPaceDistanceAt(m.duration).toInt()
-            } else 0
-        }
-        ValueBinding.DELTA_DURATION -> {
-            val pace = gym.pace
-            if (pace != null && pace.distance.get() > 0) {
-                m.duration - gym.getPaceTimeAtDistance(gym.getPlanLiveDistance()).toInt()
-            } else 0
-        }
+        ValueBinding.DELTA_DISTANCE -> liveRaceComparison(gym)?.meters ?: 0
+        ValueBinding.DELTA_DURATION -> liveRaceComparison(gym)?.seconds ?: 0
         else -> 0
     }
 }

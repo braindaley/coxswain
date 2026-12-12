@@ -37,30 +37,38 @@ public final class RaceReplay {
         float finalDistance = rowingOnly
                 ? (hasActiveTotals ? activeDistance : workout.distance.get() - restDistance)
                 : workout.distance.get();
+        // Legacy snapshots can include recovery metres missing from the saved
+        // work total. Never let a final correction make the replay run backwards.
+        finalDistance = Math.max(0f, finalDistance);
+        for (int i = distances.size() - 1; i > 0 && distances.get(i) > finalDistance; i--) {
+            distances.set(i, finalDistance);
+        }
         if (duration > times.get(times.size() - 1)) {
             times.add((float) duration); distances.add(finalDistance);
         } else if (duration > 0) distances.set(distances.size() - 1, finalDistance);
     }
 
     public float distanceAt(float seconds) {
-        if (seconds <= 0) return 0;
-        for (int i = 1; i < times.size(); i++) {
-            if (seconds <= times.get(i)) {
-                float ratio = (seconds - times.get(i - 1)) / (times.get(i) - times.get(i - 1));
-                return distances.get(i - 1) + ratio * (distances.get(i) - distances.get(i - 1));
-            }
-        }
-        return distances.get(distances.size() - 1);
+        return interpolate(times, distances, seconds);
     }
 
     public float timeAtDistance(float meters) {
-        if (meters <= 0) return 0;
-        for (int i = 1; i < distances.size(); i++) {
-            if (meters <= distances.get(i) && distances.get(i) > distances.get(i - 1)) {
-                float ratio = (meters - distances.get(i - 1)) / (distances.get(i) - distances.get(i - 1));
-                return times.get(i - 1) + ratio * (times.get(i) - times.get(i - 1));
-            }
+        return interpolate(distances, times, meters);
+    }
+
+    // Find the first crossing, including the start of any flat recovery section.
+    // Both lookups run on every live update, even late in a long recording.
+    private static float interpolate(List<Float> axis, List<Float> values, float target) {
+        if (target <= 0) return 0;
+        int low = 1, high = axis.size();
+        while (low < high) {
+            int mid = low + (high - low) / 2;
+            if (axis.get(mid) < target) low = mid + 1;
+            else high = mid;
         }
-        return times.get(times.size() - 1);
+        if (low == axis.size()) return values.get(low - 1);
+        float before = axis.get(low - 1);
+        float ratio = (target - before) / (axis.get(low) - before);
+        return values.get(low - 1) + ratio * (values.get(low) - values.get(low - 1));
     }
 }

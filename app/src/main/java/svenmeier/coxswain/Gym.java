@@ -176,6 +176,7 @@ public class Gym {
     private RaceReplay replay;
     private IntervalRailReplay railReplay;
     private int replayScoringDistance;
+    private float replayFinishSeconds;
     private boolean replayEstimated;
     private boolean targetReached;
 
@@ -677,6 +678,7 @@ public class Gym {
     }
 
     private void prepareSession(SessionType type) {
+        replayWorkout = null;
         targetReached = false;
         this.sessionType = type;
         this.measurement = new Measurement();
@@ -842,9 +844,9 @@ public class Gym {
         }
         int margin;
         if (WorkoutDefinition.ranksByDistance(program)) {
-            margin = activeDistance(workout) - activeDistance(pace);
+            margin = activeDistance(workout) - getPaceScoringDistance();
         } else {
-            margin = Math.round((resultSeconds(pace, program) - resultSeconds(workout, program)) * 1000);
+            margin = Math.round((getPaceFinishSeconds() - resultSeconds(workout, program)) * 1000);
         }
         workout.raceMargin.set(margin);
         workout.raceOutcome.set(margin > 0 ? RaceOutcome.WON
@@ -1049,12 +1051,18 @@ public class Gym {
         if (replayWorkout != pace || replay == null) {
             List<Snapshot> samples = new ArrayList<>(getSnapshots(pace).list());
             samples.sort((left, right) -> Long.compare(Row.getID(left), Row.getID(right)));
-            replay = new RaceReplay(pace, samples, true);
+            // A single distance challenge scores the target crossing, even when
+            // the saved finish packet contains additional metres.
+            int target = program != null && program.getSegmentsCount() == 1
+                    ? program.getSegment(0).distance.get() : 0;
+            replay = new RaceReplay(pace, samples, target == 0);
+            replayFinishSeconds = target > 0 ? replay.timeAtDistance(target) : pace.duration.get();
             Program definition = WorkoutDefinition.thaw(pace.programDefinition.get());
+            if (definition == null) definition = program;
             railReplay = definition != null && definition.getSegmentsCount() > 0
                     ? new IntervalRailReplay(definition, pace, samples) : null;
             replayEstimated = samples.isEmpty() || samples.stream().anyMatch(sample -> sample.duration.get() == null || sample.duration.get() <= 0);
-            replayScoringDistance = activeDistance(pace);
+            replayScoringDistance = target > 0 ? Math.min(target, pace.distance.get()) : activeDistance(pace);
             replayWorkout = pace;
         }
         return replay;
@@ -1063,6 +1071,22 @@ public class Gym {
     public float getPaceDistanceAt(int seconds) {
         RaceReplay value = paceReplay();
         return value == null ? 0f : Math.min(replayScoringDistance, value.distanceAt(seconds));
+    }
+
+    public boolean isRaceFinished() {
+        return pace != null && targetReached;
+    }
+
+    public float getPaceFinishSeconds() {
+        return paceReplay() == null ? 0f : replayFinishSeconds;
+    }
+
+    public int getPaceIntervalAt(float seconds) {
+        return paceReplay() != null && railReplay != null ? railReplay.intervalAt(seconds) : -1;
+    }
+
+    public boolean isPaceRestingAt(int seconds) {
+        return paceReplay() != null && railReplay != null && railReplay.restingAt(seconds);
     }
 
     public float getPaceRailProgress(int seconds) {
