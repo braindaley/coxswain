@@ -90,7 +90,9 @@
     <string name="ui_health_settings_failed">Could not open Health Connect settings</string>
     <string name="ui_health_no_data">No workout data to export</string>
     <string name="ui_health_no_history">No workout history to sync</string>
-    <string name="ui_health_up_to_date">Health Connect is already up to date</string>
+    <string name="ui_health_up_to_date">Health Connect is up to date for the permissions granted</string>
+    <string name="ui_health_sync_running">Workout history is already syncing</string>
+    <string name="ui_health_sync_summary">%1$d up to date · %2$d pending</string>
     <plurals name="ui_health_syncing_history">
         <item quantity="one">Syncing %1$d workout</item>
         <item quantity="other">Syncing %1$d workouts</item>

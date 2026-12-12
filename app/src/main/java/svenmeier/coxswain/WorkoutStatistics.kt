@@ -5,6 +5,18 @@ import svenmeier.coxswain.gym.Snapshot
 import svenmeier.coxswain.gym.Workout
 import kotlin.math.roundToInt
 
+// List and dashboard summaries must not load every workout's snapshots.
+// Older recordings without saved work counters retain their recorded totals.
+internal val Workout.hasWorkTotals: Boolean
+    get() = (planActiveSeconds.get() ?: 0) > 0 && planActiveDistance.get() != null &&
+        planActiveStrokes.get() != null
+
+internal val Workout.historyMeters: Int
+    get() = if (hasWorkTotals) planActiveDistance.get() else distance.get()
+
+internal val Workout.historySeconds: Int
+    get() = if (hasWorkTotals) planActiveSeconds.get() else duration.get()
+
 /** Recorded timestamps are authoritative; legacy recordings have only evenly spaced samples. */
 internal class WorkoutStatistics(workout: Workout, recordings: List<Snapshot>) {
     // Propoid query lists close their cursor when an iteration finishes.
@@ -44,8 +56,7 @@ internal class WorkoutStatistics(workout: Workout, recordings: List<Snapshot>) {
         }
     }
     private val hasRest = restRanges.isNotEmpty() && timed
-    private val hasActiveTotals = (workout.planActiveSeconds.get() ?: 0) > 0 &&
-        workout.planActiveDistance.get() != null && workout.planActiveStrokes.get() != null
+    private val hasActiveTotals = workout.hasWorkTotals
     val workSeconds = if (hasActiveTotals) workout.planActiveSeconds.get() else if (hasRest) seconds.roundToInt() else duration
     val workMeters = if (hasActiveTotals) workout.planActiveDistance.get() else if (hasRest) meters else workout.distance.get()
     val workStrokes = if (hasActiveTotals) workout.planActiveStrokes.get() else if (hasRest) strokes else workout.strokes.get()

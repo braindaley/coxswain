@@ -36,6 +36,10 @@ import androidx.compose.ui.unit.sp
 import svenmeier.coxswain.Gym
 import svenmeier.coxswain.R
 import svenmeier.coxswain.gym.Workout
+import svenmeier.coxswain.historyMeters
+import svenmeier.coxswain.historySeconds
+import java.time.Instant
+import java.time.ZoneId
 import svenmeier.coxswain.pete.PetePlanStore
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -204,12 +208,12 @@ private fun LastWorkoutCard(workout: Workout, onDetails: () -> Unit, onRowAgain:
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        "%d:%02d".format(Locale.getDefault(), workout.duration.get() / 60, workout.duration.get() % 60),
+                        "%d:%02d".format(Locale.getDefault(), workout.historySeconds / 60, workout.historySeconds % 60),
                         color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 21.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    Text("%,d m".format(Locale.getDefault(), workout.distance.get()), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+                    Text("%,d m".format(Locale.getDefault(), workout.historyMeters), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
                 }
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowForwardIos,
@@ -248,17 +252,17 @@ private fun HomeProgress(gym: Gym, onQuickStart: () -> Unit) {
     val previousRange = previousCalendarRange(period, range.first)
     val previous = ArrayList(gym.getAllWorkouts(previousRange.first, previousRange.second).list())
     val allWorkouts = ArrayList(gym.getAllWorkouts().list())
-    val meters = workouts.sumOf { it.distance.get() }
-    val seconds = workouts.sumOf { it.duration.get() }
+    val meters = workouts.sumOf { it.historyMeters }
+    val seconds = workouts.sumOf { it.historySeconds }
     val bucketCount = when (period) { "This month" -> Calendar.getInstance().apply { timeInMillis = range.first }.getActualMaximum(Calendar.DAY_OF_MONTH); "This year" -> 12; else -> 7 }
     val bucketMeters = MutableList(bucketCount) { 0 }
     workouts.forEach { workout ->
         val bucket = homeBucketIndex(period, range.first, workout.start.get())
-        if (bucket in bucketMeters.indices) bucketMeters[bucket] += workout.distance.get()
+        if (bucket in bucketMeters.indices) bucketMeters[bucket] += workout.historyMeters
     }
     val labels = bucketLabels(period, range.first, bucketCount)
-    val streak = rowingStreak(allWorkouts, now)
-    val priorMeters = previous.sumOf { it.distance.get() }
+    val streak = rowingStreak(allWorkouts.filter { it.evaluate.get() == true }, now)
+    val priorMeters = previous.sumOf { it.historyMeters }
     val comparison = if (priorMeters > 0) ((meters - priorMeters) * 100 / priorMeters) else null
     val priorPeriod = when (period) {
         "This month" -> stringResource(R.string.ui_last_month)
@@ -461,8 +465,11 @@ internal fun startOfDay(time: Long): Long = Calendar.getInstance().apply {
     set(Calendar.MILLISECOND, 0)
 }.timeInMillis
 
+private fun localDay(time: Long): Long =
+    Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
+
 internal fun homeBucketIndex(period: String, rangeStart: Long, workoutStart: Long): Int {
-    val dayFromStart = ((startOfDay(workoutStart) - rangeStart) / 86400000L).toInt()
+    val dayFromStart = (localDay(workoutStart) - localDay(rangeStart)).toInt()
     return when (period) {
         "This year" -> Calendar.getInstance().apply { timeInMillis = workoutStart }.get(Calendar.MONTH)
         "This month" -> Calendar.getInstance().apply { timeInMillis = workoutStart }.get(Calendar.DAY_OF_MONTH) - 1
@@ -471,10 +478,10 @@ internal fun homeBucketIndex(period: String, rangeStart: Long, workoutStart: Lon
 }
 
 internal fun rowingStreak(workouts: List<Workout>, now: Long): Int {
-    val days = workouts.asSequence().map { startOfDay(it.start.get()) }.toSet()
-    var cursor = startOfDay(now)
-    if (cursor !in days) cursor -= 86400000L
+    val days = workouts.asSequence().map { localDay(it.start.get()) }.toSet()
+    var cursor = localDay(now)
+    if (cursor !in days) cursor--
     var streak = 0
-    while (cursor in days) { streak++; cursor -= 86400000L }
+    while (cursor in days) { streak++; cursor-- }
     return streak
 }

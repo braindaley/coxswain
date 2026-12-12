@@ -32,6 +32,10 @@ import java.util.Collections;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
+import svenmeier.coxswain.google.HealthConnectBridge;
+import svenmeier.coxswain.google.HealthConnectExport;
 
 import propoid.core.Propoid;
 import propoid.db.LookupException;
@@ -1172,6 +1176,12 @@ public class Gym {
         return duplicate;
     }
 
+    private boolean portablePreference(String key) {
+        return !key.equals(context.getString(R.string.preference_data_external))
+                && !key.equals(context.getString(R.string.preference_bluetooth_heart_device))
+                && !key.equals(context.getString(R.string.preference_bluetooth_rower_device));
+    }
+
     /** Creates a portable backup of programs, finalized workouts, snapshots, and preferences. */
     public String createBackup() {
         try {
@@ -1245,6 +1255,7 @@ public class Gym {
 
             JSONObject preferences = new JSONObject();
             for (Map.Entry<String, ?> entry : PreferenceManager.getDefaultSharedPreferences(context).getAll().entrySet()) {
+                if (!portablePreference(entry.getKey())) continue;
                 Object value = entry.getValue();
                 if (value instanceof Boolean || value instanceof Number || value instanceof String) preferences.put(entry.getKey(), value);
             }
@@ -1253,11 +1264,23 @@ public class Gym {
                     .getString("metric_bindings", null);
             if (metrics != null) root.put("liveRowMetrics", metrics);
             JSONObject healthExports = new JSONObject();
+            JSONObject healthPermissions = new JSONObject();
+            Set<String> supported = HealthConnectBridge.getWritePermissions();
             for (Map.Entry<String, ?> entry : context.getSharedPreferences("health_connect_exports", Context.MODE_PRIVATE).getAll().entrySet()) {
-                if (entry.getKey().matches("[0-9]+") && entry.getValue() instanceof Boolean) healthExports.put(entry.getKey(), entry.getValue());
+                String key = entry.getKey();
+                if (key.matches("[0-9]+") && entry.getValue() instanceof Boolean) {
+                    healthExports.put(key, entry.getValue());
+                } else if (key.matches("permissions:[0-9]+") && entry.getValue() instanceof Set<?>) {
+                    JSONArray permissions = new JSONArray();
+                    for (Object permission : (Set<?>) entry.getValue()) {
+                        if (supported.contains(permission)) permissions.put(permission);
+                    }
+                    healthPermissions.put(key.substring("permissions:".length()), permissions);
+                }
             }
             root.put("healthConnectExports", healthExports);
-            return root.toString(2);
+            root.put("healthConnectPermissions", healthPermissions);
+            return root.toString();
         } catch (JSONException impossible) {
             throw new IllegalStateException("Could not create backup", impossible);
         }
@@ -1269,6 +1292,7 @@ public class Gym {
             JSONObject root = new JSONObject(backup);
             if (root.optInt("version") != 1) throw new IllegalArgumentException("Unsupported backup version");
             validateBackup(root);
+            Map<String, Set<String>> healthPermissions = readHealthPermissions(root);
             repository.transactional(() -> {
                 try {
                     JSONArray programs = root.getJSONArray("programs");
@@ -1286,6 +1310,7 @@ public class Gym {
                     }
 
                     Map<Long, Workout> restoredByStart = new HashMap<>();
+                    Set<Long> inserted = new HashSet<>();
                     JSONArray workouts = root.getJSONArray("workouts");
                     for (int i = 0; i < workouts.length(); i++) {
                         JSONObject item = workouts.getJSONObject(i);
@@ -1293,6 +1318,7 @@ public class Gym {
                         Workout example = new Workout();
                         Workout value = repository.query(example, equal(example.start, start)).first();
                         if (value == null) {
+                            inserted.add(start);
                             value = new Workout();
                             value.start.set(start);
                             value.duration.set(item.getInt("duration"));
@@ -1306,15 +1332,8 @@ public class Gym {
                             value.programDefinition.set(item.optString("programDefinition", null));
                             Program originalDefinition = WorkoutDefinition.thaw(value.programDefinition.get());
                             Program originalSaved = resolveSavedProgram(originalDefinition);
-                            String restoredCompatibility = WorkoutDefinition.compatibilityKey(value.programDefinition.get());
-                            if (restoredCompatibility != null) {
-                                for (Program candidate : getPrograms().list()) {
-                                    if (originalSaved != null ? Row.getID(candidate) == Row.getID(originalSaved) : restoredCompatibility.equals(WorkoutDefinition.compatibilityKey(candidate))) {
-                                        value.program.set(candidate);
-                                        break;
-                                    }
-                                }
-                            }
+                            // Equal targets alone do not establish program identity.
+                            if (originalSaved != null) value.program.set(originalSaved);
                             value.pausedDuration.set(item.optInt("pausedDuration"));
                             value.heartRateZones.set(item.optString("heartRateZones", null));
                             value.performanceZones.set(item.optString("performanceZones", null));
@@ -1354,7 +1373,7 @@ public class Gym {
                     }
                     for (int i = 0; i < workouts.length(); i++) {
                         JSONObject item = workouts.getJSONObject(i);
-                        if (item.has("raceReferenceStart")) {
+                        if (inserted.contains(item.getLong("start")) && item.has("raceReferenceStart")) {
                             Workout value = restoredByStart.get(item.getLong("start"));
                             Workout reference = restoredByStart.get(item.getLong("raceReferenceStart"));
                             if (value != null && reference != null) { value.raceReference.set(reference); repository.merge(value); }
@@ -1376,7 +1395,7 @@ public class Gym {
                 while (keys.hasNext()) {
                     String key = keys.next();
                     // Storage paths and device connections are installation-specific.
-                    if (key.equals(context.getString(R.string.preference_data_external))) continue;
+                    if (!portablePreference(key)) continue;
                     Object value = preferences.get(key);
                     if (value instanceof Boolean) editor.putBoolean(key, (Boolean)value);
                     else if (value instanceof Integer) editor.putInt(key, (Integer)value);
@@ -1394,14 +1413,38 @@ public class Gym {
                 java.util.Iterator<String> keys = healthExports.keys();
                 while (keys.hasNext()) {
                     String key = keys.next();
-                    healthEditor.putBoolean(key, healthExports.getBoolean(key));
+                    if (healthExports.getBoolean(key)) healthEditor.putBoolean(key, true);
                 }
                 healthEditor.apply();
             }
+            HealthConnectExport.mergePermissions(context, healthPermissions);
             new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> fireChanged(null));
         } catch (JSONException | IllegalArgumentException invalid) {
             throw new IllegalArgumentException("Invalid Coxswain backup", invalid);
         }
+    }
+
+    // Read everything before the database transaction. Legacy booleans cannot
+    // establish which optional data types were exported.
+    private Map<String, Set<String>> readHealthPermissions(JSONObject root) throws JSONException {
+        Map<String, Set<String>> result = new HashMap<>();
+        if (!root.has("healthConnectPermissions")) return result;
+        JSONObject markers = root.getJSONObject("healthConnectPermissions");
+        Set<String> supported = HealthConnectBridge.getWritePermissions();
+        java.util.Iterator<String> keys = markers.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if (!key.matches("[0-9]+")) throw new IllegalArgumentException("Invalid health export identity");
+            JSONArray entries = markers.getJSONArray(key);
+            Set<String> permissions = new HashSet<>();
+            for (int i = 0; i < entries.length(); i++) {
+                String permission = entries.getString(i);
+                if (!supported.contains(permission)) throw new IllegalArgumentException("Invalid health export permission");
+                permissions.add(permission);
+            }
+            if (!permissions.isEmpty()) result.put(key, permissions);
+        }
+        return result;
     }
 
     private void validateBackup(JSONObject root) throws JSONException {
@@ -1427,6 +1470,8 @@ public class Gym {
             for (String binding : bindings) svenmeier.coxswain.view.ValueBinding.valueOf(binding);
         }
         JSONObject healthExports = root.optJSONObject("healthConnectExports");
+        if (root.has("healthConnectExports") && healthExports == null)
+            throw new IllegalArgumentException("Invalid health export markers");
         if (healthExports != null) {
             java.util.Iterator<String> keys = healthExports.keys();
             while (keys.hasNext()) {
@@ -1449,6 +1494,8 @@ public class Gym {
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.getJSONObject(i);
             if (!starts.add(row.getLong("start"))) throw new IllegalArgumentException("Duplicate workout identity");
+            if (row.has("raceReferenceStart") && row.getLong("raceReferenceStart") == row.getLong("start"))
+                throw new IllegalArgumentException("Invalid self-referencing race");
             WorkoutStatus status = WorkoutStatus.valueOf(row.getString("status"));
             if (status != WorkoutStatus.COMPLETED && status != WorkoutStatus.ENDED_EARLY)
                 throw new IllegalArgumentException("Backup contains an unfinished workout");

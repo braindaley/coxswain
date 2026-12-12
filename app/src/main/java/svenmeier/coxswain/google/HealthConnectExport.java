@@ -19,6 +19,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import svenmeier.coxswain.Coxswain;
@@ -36,16 +37,7 @@ public class HealthConnectExport extends Export<Workout> {
     private final Gym gym;
     private HealthConnectClient client;
 
-    private static final Set<String> PERMISSIONS;
-    static {
-        PERMISSIONS = new HashSet<>();
-        PERMISSIONS.add("android.permission.health.WRITE_EXERCISE");
-        PERMISSIONS.add("android.permission.health.WRITE_HEART_RATE");
-        PERMISSIONS.add("android.permission.health.WRITE_SPEED");
-        PERMISSIONS.add("android.permission.health.WRITE_POWER");
-        PERMISSIONS.add("android.permission.health.WRITE_TOTAL_CALORIES_BURNED");
-        PERMISSIONS.add("android.permission.health.WRITE_DISTANCE");
-    }
+    private static final Set<String> PERMISSIONS = HealthConnectBridge.getWritePermissions();
 
     public HealthConnectExport(Context context) {
         super(context);
@@ -67,10 +59,10 @@ public class HealthConnectExport extends Export<Workout> {
             toast(context.getString(R.string.ui_health_unavailable));
             return;
         }
-        checkPermissions(workout);
+        checkPermissions(workout, automatic);
     }
 
-    private void checkPermissions(Workout workout) {
+    private void checkPermissions(Workout workout, boolean automatic) {
         ListenableFuture<Set<String>> grantedFuture = HealthConnectBridge.getGrantedPermissionsAsync(client);
         Futures.addCallback(grantedFuture, new FutureCallback<Set<String>>() {
             @Override
@@ -79,7 +71,10 @@ public class HealthConnectExport extends Export<Workout> {
                 if (granted.contains("android.permission.health.WRITE_EXERCISE")) {
                     Set<String> relevant = new HashSet<>(granted);
                     relevant.retainAll(PERMISSIONS);
-                    if (!needsExport(context, workout, relevant)) return;
+                    if (!needsExport(context, workout, relevant)) {
+                        if (!automatic) toast(context.getString(R.string.ui_health_already_synced));
+                        return;
+                    }
                     export(workout, relevant);
                 } else {
                     requestPermissions();
@@ -141,7 +136,7 @@ public class HealthConnectExport extends Export<Workout> {
         Futures.addCallback(insertFuture, new FutureCallback<InsertRecordsResponse>() {
             @Override
             public void onSuccess(InsertRecordsResponse result) {
-                markExported(workout, granted);
+                markExported(context, workout, granted);
                 DiagnosticsLog.record(context, "Health Connect successfully saved " + result.getRecordIdsList().size() + " records");
                 Log.d(Coxswain.TAG, "Inserted " + result.getRecordIdsList().size() + " records into Health Connect: " + result.getRecordIdsList());
                 toast(context.getString(R.string.healthconnect_export_finished));
@@ -175,33 +170,27 @@ public class HealthConnectExport extends Export<Workout> {
                 .getStringSet("permissions:" + workout.start.get(), java.util.Collections.emptySet()));
     }
 
-    private void markExported(Workout workout, Set<String> permissions) {
-        Set<String> exported = exportedPermissions(context, workout);
-        exported.addAll(permissions);
-        context.getSharedPreferences("health_connect_exports", Context.MODE_PRIVATE).edit()
-                .putBoolean(Long.toString(workout.start.get()), true)
-                .putStringSet("permissions:" + workout.start.get(), exported).apply();
+    static void markExported(Context context, Workout workout, Set<String> permissions) {
+        mergePermissions(context, java.util.Collections.singletonMap(Long.toString(workout.start.get()), permissions));
+    }
+
+    /** Restore and live exports may overlap. Neither may erase a newer permission marker. */
+    public static synchronized void mergePermissions(Context context, Map<String, Set<String>> additions) {
+        if (additions.isEmpty()) return;
+        android.content.SharedPreferences prefs = context.getSharedPreferences("health_connect_exports", Context.MODE_PRIVATE);
+        android.content.SharedPreferences.Editor editor = prefs.edit();
+        for (Map.Entry<String, Set<String>> entry : additions.entrySet()) {
+            String key = "permissions:" + entry.getKey();
+            Set<String> exported = new HashSet<>(prefs.getStringSet(key, java.util.Collections.emptySet()));
+            exported.addAll(entry.getValue());
+            editor.putBoolean(entry.getKey(), true).putStringSet(key, exported);
+        }
+        editor.apply();
     }
 
     /** Syncs every finalized workout. Stable client record IDs and local markers make retries safe. */
     public static void syncHistory(Context context) {
-        List<Workout> workouts = Gym.instance(context).getAllWorkouts().list();
-        if (workouts.isEmpty()) {
-            Toast.makeText(context, R.string.ui_health_no_history, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        int pending = 0;
-        for (Workout workout : workouts) {
-            HealthConnectExport export = new HealthConnectExport(context);
-            if (!export.wasExported(workout)) {
-                pending++;
-                export.start(workout, false);
-            }
-        }
-        String message = pending == 0
-                ? context.getString(R.string.ui_health_up_to_date)
-                : context.getResources().getQuantityString(R.plurals.ui_health_syncing_history, pending, pending);
-        Toast.makeText(context, message, Toast.LENGTH_LONG).show();
+        HealthConnectHistorySync.start(context);
     }
 
     public static void enableAutomatic(Context context) {

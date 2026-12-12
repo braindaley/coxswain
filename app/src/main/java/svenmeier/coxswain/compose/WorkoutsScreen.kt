@@ -24,6 +24,8 @@ import svenmeier.coxswain.R
 import svenmeier.coxswain.gym.RaceOutcome
 import svenmeier.coxswain.gym.SessionType
 import svenmeier.coxswain.gym.Workout
+import svenmeier.coxswain.historyMeters
+import svenmeier.coxswain.historySeconds
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -121,7 +123,7 @@ fun WorkoutsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                items(monthWorkouts, key = { "workout-${it.start.get()}-${it.programName("")}" }) { workout ->
+                items(monthWorkouts, key = { "workout-${propoid.db.aspect.Row.getID(it)}" }) { workout ->
                     WorkoutHistoryCard(workout, onClick = { onWorkoutClick(workout) })
                 }
             }
@@ -166,8 +168,8 @@ fun WorkoutHistoryCard(workout: Workout, onClick: () -> Unit) {
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("%,d m".format(Locale.getDefault(), workout.distance.get()), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("%d:%02d".format(Locale.getDefault(), workout.duration.get() / 60, workout.duration.get() % 60), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("%,d m".format(Locale.getDefault(), workout.historyMeters), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("%d:%02d".format(Locale.getDefault(), workout.historySeconds / 60, workout.historySeconds % 60), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

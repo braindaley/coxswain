@@ -115,8 +115,9 @@ fun MainContainer(gym: Gym, activity: MainActivity) {
         if (uri != null) backupScope.launch {
             backupBusy = true
             runCatching { withContext(Dispatchers.IO) {
-                val output = activity.contentResolver.openOutputStream(uri) ?: error("Cannot open backup destination")
-                output.bufferedWriter().use { it.write(gym.createBackup()) }
+                val backup = gym.createBackup()
+                val output = activity.contentResolver.openOutputStream(uri, "wt") ?: error("Cannot open backup destination")
+                output.bufferedWriter().use { it.write(backup) }
             } }.onSuccess { Toast.makeText(activity, backupSaved, Toast.LENGTH_SHORT).show() }
                 .onFailure { Toast.makeText(activity, backupFailed.format(it.message), Toast.LENGTH_LONG).show() }
             backupBusy = false

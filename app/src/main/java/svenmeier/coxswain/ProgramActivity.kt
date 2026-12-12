@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -225,8 +226,16 @@ private fun ProgramDetailsScreen(
     val raceToggleDescription = stringResource(R.string.ui_race_your_best)
     // Use the same completed, compatible sessions as Race Your Best.
     val completedHistory = raceCandidates.sortedByDescending { it.start.get() }
-    val best = raceCandidates.firstOrNull()
-    val averageResult = if (completedHistory.isEmpty()) null else if (timed) completedHistory.map { resultGym.activeDistance(it) }.average().toInt() else completedHistory.map { resultGym.resultSeconds(it, program) }.average().toInt()
+    val scores = remember(program, raceCandidates) {
+        raceCandidates.map {
+            if (timed) resultGym.activeDistance(it).toDouble()
+            else resultGym.resultSeconds(it, program).toDouble()
+        }
+    }
+    val best = scores.firstOrNull()?.let {
+        if (timed) "%,d m".format(Locale.getDefault(), it.roundToInt()) else formatProgramTime(it.roundToInt())
+    }
+    val averageResult = scores.takeIf { it.isNotEmpty() }?.average()?.roundToInt()
 
     Scaffold(
         topBar = {
@@ -333,7 +342,7 @@ private fun ProgramDetailsScreen(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(pluralStringResource(R.plurals.ui_workouts_completed, completedHistory.size, completedHistory.size), fontWeight = FontWeight.Bold)
                     if (best != null) {
-                        DetailValueRow(stringResource(R.string.ui_best), if (timed) "%,d m".format(Locale.getDefault(), resultGym.activeDistance(best)) else formatProgramTime(resultGym.resultSeconds(best, program).toInt()))
+                        DetailValueRow(stringResource(R.string.ui_best), best)
                         averageResult?.let { average ->
                             DetailValueRow(stringResource(R.string.ui_average), if (timed) "%,d m".format(Locale.getDefault(), average) else formatProgramTime(average))
                         }
@@ -370,10 +379,9 @@ private fun ProgramDetailsScreen(
                         else stringResource(R.string.ui_program_race_description),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (raceCandidates.isNotEmpty()) {
-                        val reference = raceCandidates.first()
+                    if (best != null) {
                         Text(
-                            stringResource(R.string.ui_program_race_record, if (timed) "%,d m".format(Locale.getDefault(), reference.distance.get()) else formatProgramTime(reference.duration.get())),
+                            stringResource(R.string.ui_program_race_record, best),
                             fontWeight = FontWeight.SemiBold
                         )
                     }
