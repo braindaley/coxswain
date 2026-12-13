@@ -24,6 +24,7 @@ import svenmeier.coxswain.gym.Workout;
 import svenmeier.coxswain.gym.WorkoutStatus;
 
 import static org.junit.Assert.assertEquals;
+import static svenmeier.coxswain.compose.workout.LiveRaceComparisonKt.liveRaceComparison;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertNotNull;
@@ -184,12 +185,12 @@ public class GymProgressTest {
         copy.strokes.set(result.strokes.get());
         WorkoutStatistics fromSamples = new WorkoutStatistics(copy, snapshots);
         assertEquals(statistics.getWorkMeters(), fromSamples.getWorkMeters());
-        assertEquals(Integer.valueOf(202), fromSamples.getWorkMeters());
+        assertEquals(Integer.valueOf(200), fromSamples.getWorkMeters());
         assertEquals(Integer.valueOf(20), fromSamples.getWorkSeconds());
         WorkoutChartData chart = new WorkoutChartData(result, statistics);
         int workMeters = chart.getPhases().stream().filter(p -> p.getDifficulty() != Difficulty.REST)
                 .mapToInt(p -> chart.intervalResult(p).getMeters()).sum();
-        assertEquals(202, workMeters);
+        assertEquals(200, workMeters);
     }
 
     @Test
@@ -655,6 +656,82 @@ public class GymProgressTest {
         gym.select(program);
         gym.onMeasured(measurement);
         return gym.complete();
+    }
+
+    @Test
+    public void backupMergesMetricMarkersWithoutReplacingLocalDevices() throws Exception {
+        android.content.SharedPreferences prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context);
+        android.content.SharedPreferences sync = context.getSharedPreferences("health_connect_exports", Context.MODE_PRIVATE);
+        String heart = context.getString(R.string.preference_bluetooth_heart_device);
+        String rower = context.getString(R.string.preference_bluetooth_rower_device);
+        String exercise = "android.permission.health.WRITE_EXERCISE";
+        String power = "android.permission.health.WRITE_POWER";
+        String marker = "permissions:123";
+        prefs.edit().putString(heart, "old-watch").putString(rower, "old-rower").commit();
+        sync.edit().putStringSet(marker, java.util.Set.of(exercise)).commit();
+        org.json.JSONObject backup = new org.json.JSONObject(gym.createBackup());
+        assertFalse(backup.getJSONObject("preferences").has(heart));
+        assertFalse(backup.getJSONObject("preferences").has(rower));
+        backup.getJSONObject("preferences").put(heart, "old-watch").put(rower, "old-rower");
+        prefs.edit().putString(heart, "local-watch").putString(rower, "local-rower").commit();
+        sync.edit().putStringSet(marker, java.util.Set.of(power)).commit();
+        gym.restoreBackup(backup.toString());
+        assertEquals("local-watch", prefs.getString(heart, null));
+        assertEquals("local-rower", prefs.getString(rower, null));
+        assertEquals(java.util.Set.of(exercise, power), sync.getStringSet(marker, null));
+        backup.getJSONObject("healthConnectPermissions").getJSONArray("123").put("unknown");
+        try {
+            gym.restoreBackup(backup.toString());
+            org.junit.Assert.fail("Invalid permission must be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertEquals(java.util.Set.of(exercise, power), sync.getStringSet(marker, null));
+        }
+    }
+
+    @Test
+    public void delayedPacketCrossesWorkAndRestWithoutMovingTheNextStart() {
+        Program p = Program.meters("Delayed", 100, Difficulty.MEDIUM);
+        p.addSegment(new Segment(Difficulty.REST).setDuration(10));
+        p.addSegment(new Segment(Difficulty.HARD).setDistance(100));
+        gym.select(p);
+        gym.onMeasured(measurement(45, 225, 24));
+        assertEquals(30, gym.progress.getStartMeasurement().getDuration());
+        assertEquals(150, gym.progress.getStartMeasurement().getDistance());
+        assertEquals(175, gym.getPlanLiveDistance());
+        gym.onMeasured(measurement(52, 260, 24));
+        Workout result = gym.complete();
+        assertEquals(50, (int) result.duration.get());
+        assertEquals(200, (int) result.planActiveDistance.get());
+        assertEquals(40, (int) result.planActiveSeconds.get());
+    }
+
+    @Test
+    public void raceGapsWaitForComparableWorkWithoutMovingTheRestClock() {
+        Program p = Program.meters("Independent clocks", 500, Difficulty.HARD);
+        p.addSegment(new Segment(Difficulty.REST).setDuration(120));
+        p.addSegment(new Segment(Difficulty.HARD).setDistance(500));
+        gym.select(p);
+        gym.onMeasured(measurement(120, 500, 24));
+        gym.onMeasured(measurement(240, 520, 0));
+        gym.onMeasured(measurement(360, 1020, 24));
+        gym.race(p, gym.complete());
+        org.junit.Assert.assertNull(liveRaceComparison(gym).getSeconds());
+        gym.onMeasured(measurement(150, 480, 24));
+        assertEquals("Resting", liveRaceComparison(gym).getSavedState());
+        org.junit.Assert.assertNull(liveRaceComparison(gym).getMeters());
+        org.junit.Assert.assertNull(liveRaceComparison(gym).getSeconds());
+        gym.onMeasured(measurement(160, 500, 24));
+        gym.onMeasured(measurement(245, 505, 0));
+        assertEquals("Row 2", liveRaceComparison(gym).getSavedState());
+        assertEquals(85, gym.progress.achieved());
+        org.junit.Assert.assertNull(liveRaceComparison(gym).getSeconds());
+        gym.onMeasured(measurement(280, 510, 0));
+        org.junit.Assert.assertNull(liveRaceComparison(gym).getSeconds());
+        gym.onMeasured(measurement(300, 590, 24));
+        assertEquals(Integer.valueOf(-170), liveRaceComparison(gym).getMeters());
+        assertEquals(Integer.valueOf(41), liveRaceComparison(gym).getSeconds());
+        gym.onMeasured(measurement(400, 1010, 24));
+        assertEquals(Integer.valueOf(-40000), gym.complete().raceMargin.get());
     }
 
     private Measurement measurement(int duration, int distance, int strokeRate) {

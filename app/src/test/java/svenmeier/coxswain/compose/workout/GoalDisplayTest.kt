@@ -88,7 +88,7 @@ class GoalDisplayTest {
         val measurement = Measurement().apply { speed = 500 }
         val goal = goalDisplay(ValueBinding.SPLIT, segment, measurement)!!
         assertEquals("+25 s", goal.variance)
-        assertEquals("2:05 /500 m", goal.target)
+        assertEquals("2:05", goal.target)
         assertEquals(1, goal.state)
     }
 

@@ -29,6 +29,12 @@ class MainNavigationTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
+    private fun awaitScreen(label: String) {
+        compose.waitUntil(15_000) {
+            runCatching { compose.onNodeWithText(label).assertIsDisplayed() }.isSuccess
+        }
+    }
+
     @Test
     fun historyCanLoadAndReloadSixRecordedRowsWithoutClosingItsCursorEarly() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -96,20 +102,23 @@ class MainNavigationTest {
         compose.activityRule.scenario.onActivity { activity ->
             Gym.instance(activity).onMeasured(Measurement().apply { duration = 5; distance = 20; strokeRate = 24 })
         }
-        compose.onNodeWithText("End session").assertIsDisplayed().performClick()
-        compose.onNodeWithText("WORKOUT COMPLETE").assertIsDisplayed()
+        awaitScreen("End session")
+        compose.onNodeWithText("End session").performClick()
+        awaitScreen("WORKOUT COMPLETE")
         compose.onNodeWithText("Done").performClick()
-        compose.onNodeWithText("Ready to row?").assertIsDisplayed()
+        awaitScreen("Ready to row?")
 
         compose.onNodeWithText("Quick Start").performClick()
+        awaitScreen("Start workout")
         compose.onNodeWithText("Start workout").performClick()
         compose.activityRule.scenario.onActivity { activity ->
             Gym.instance(activity).onMeasured(Measurement().apply { duration = 5; distance = 20; strokeRate = 24 })
         }
-        compose.onNodeWithText("End session").assertIsDisplayed().performClick()
-        compose.onNodeWithText("WORKOUT COMPLETE").assertIsDisplayed()
+        awaitScreen("End session")
+        compose.onNodeWithText("End session").performClick()
+        awaitScreen("WORKOUT COMPLETE")
         compose.onNodeWithText("Done").performClick()
-        compose.onNodeWithText("Ready to row?").assertIsDisplayed()
+        awaitScreen("Ready to row?")
     }
 
     @Test
@@ -120,6 +129,7 @@ class MainNavigationTest {
             val gym = Gym.instance(appContext)
             val raceProgram = gym.programs.list().first()
             raceName = raceProgram.name.get()
+            gym.setRacePreferred(raceProgram, true)
             gym.select(raceProgram)
             val segment = raceProgram.getSegment(0)
             gym.onMeasured(Measurement().apply {
@@ -133,9 +143,9 @@ class MainNavigationTest {
         compose.onNodeWithText("Programs").performClick()
         compose.onNodeWithTag("program-$raceName").performClick()
         compose.onNodeWithText("Program details").assertIsDisplayed()
-        compose.onNodeWithText("Start race").assertIsDisplayed()
+        awaitScreen("Start race")
         compose.onNodeWithText("Start race").performClick()
-        compose.onNodeWithText("RACE PROGRESS").assertIsDisplayed()
+        awaitScreen("RACE YOUR BEST")
         run {
             Gym.instance(appContext).onMeasured(Measurement().apply {
                 duration = 10
@@ -143,18 +153,17 @@ class MainNavigationTest {
                 strokeRate = 24
             })
         }
-        Gym.instance(appContext).discard()
+        compose.runOnUiThread { Gym.instance(appContext).discard() }
         compose.waitUntil(5_000) {
             runCatching { compose.onAllNodesWithText("MY PROGRAMS").fetchSemanticsNodes().any { it.layoutInfo.isPlaced } }.getOrDefault(false)
         }
         compose.onNodeWithText("MY PROGRAMS").assertIsDisplayed()
         compose.onNodeWithTag("program-$raceName").performClick()
-        compose.onNodeWithText("Start race").assertIsDisplayed()
+        awaitScreen("Start race")
         compose.onNodeWithContentDescription("Race your best").performClick()
         compose.onNodeWithText("Start workout").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("Programs").performClick()
-        compose.onNodeWithText("MY PROGRAMS").assertIsDisplayed()
+        awaitScreen("MY PROGRAMS")
 
         compose.onNodeWithText("Create program").performClick()
         compose.onNodeWithText("Intervals").performClick()
@@ -171,9 +180,10 @@ class MainNavigationTest {
 
     @Test
     fun rowAgainAndHistoryDeletionCompleteEndToEnd() {
+        val name = "E2E 100 m ${System.nanoTime()}"
         compose.activityRule.scenario.onActivity { activity ->
             val gym = Gym.instance(activity)
-            val program = Program.meters("E2E 100 m", 100, Difficulty.EASY)
+            val program = Program.meters(name, 100, Difficulty.EASY)
             gym.mergeProgram(program)
             gym.select(program)
             gym.onMeasured(Measurement().apply {
@@ -188,12 +198,15 @@ class MainNavigationTest {
         compose.onNodeWithText("Programs").performClick()
         compose.onNodeWithText("Home").performClick()
         compose.onNodeWithText("Row again").performScrollTo().performClick()
-        compose.onNodeWithText("RACE PROGRESS").assertIsDisplayed()
-        compose.onNodeWithText("End session").assertIsDisplayed().performClick()
+        awaitScreen("RACE YOUR BEST")
+        awaitScreen("End session")
+        compose.onNodeWithText("End session").performClick()
+        awaitScreen("Ready to row?")
 
         compose.onNodeWithText("History").performClick()
-        compose.onNodeWithText("E2E 100 m").performClick()
-        compose.onNodeWithText("Workout details").assertIsDisplayed()
+        awaitScreen(name)
+        compose.onNodeWithText(name).performClick()
+        awaitScreen("Workout details")
         compose.onNodeWithContentDescription("Delete from History").performClick()
         compose.onNodeWithText("Delete").performClick()
         compose.onNodeWithTag("history-title").assertIsDisplayed()

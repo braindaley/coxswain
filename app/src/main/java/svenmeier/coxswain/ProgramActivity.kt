@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -439,9 +440,11 @@ fun ProgramEditorScreen(
     }
 
     var programName by remember { mutableStateOf(draftProgram.name.get() ?: "") }
-    var selectedType by remember { mutableStateOf(initialType) }
-    var isDirty by remember { mutableStateOf(false) }
-    var showDiscardDialog by remember { mutableStateOf(false) }
+    // A one-step interval draft looks like a duration or distance program
+    // when thawed. Keep the editor mode and unsaved-change guard separately.
+    var selectedType by rememberSaveable { mutableStateOf(initialType) }
+    var isDirty by rememberSaveable { mutableStateOf(false) }
+    var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
 
     val segments = remember { mutableStateListOf<Segment>().apply { addAll(initialSegments) } }
 

@@ -90,6 +90,11 @@ class GymServiceHeartLifecycleTest {
             val rower=GymService::class.java.getDeclaredField("rower").apply { isAccessible=true }
             val transport=rower.get(service)
             val generation=gym.sessionGeneration
+            assertFalse(gym.retryHeartRate()) // Do not interrupt an active attempt.
+            assertSame(original,gatt())
+            shadowOf(original).gattCallback.onConnectionStateChange(original,133,android.bluetooth.BluetoothProfile.STATE_DISCONNECTED)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(gym.canRetryHeartRate())
             assertTrue(gym.retryHeartRate())
             val manual=gatt()
             assertTrue(shadowOf(original).isClosed)

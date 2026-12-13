@@ -46,4 +46,22 @@ class StrokePaceValueTest {
         assertEquals(0,display.update(reading(4,12,0),170))
         assertEquals(170,display.update(reading(5,15,0),170))
     }
+
+    @Test fun stalledNonzeroCounterNeedsMovementAndRecoversOnTheNextStroke() {
+        val display = StrokePaceValue()
+        assertEquals(150,display.update(reading(30,100,12),150))
+        assertEquals(150,display.update(reading(37,118,12),155))
+        assertEquals(150,display.update(reading(38,118,12),157))
+        assertEquals(158,display.update(reading(39,121,12),158))
+        assertEquals(158,display.update(reading(40,126,12),151))
+        assertEquals(152,display.update(reading(40,127,13),152))
+    }
+
+    @Test fun stoppedRowerClearsPaceEvenWithoutAnotherStroke() {
+        val smoother = LiveGoalSmoother(Measurement())
+        for (t in 0..30) smoother.update(reading(t,3*t,t/3))
+        for (t in 31..37) assertEquals(300,smoother.update(reading(t,90,10)).speed)
+        assertEquals(0,smoother.update(reading(38,90,10)).speed)
+        assertEquals(0,smoother.update(reading(39,93,11)).speed)
+    }
 }

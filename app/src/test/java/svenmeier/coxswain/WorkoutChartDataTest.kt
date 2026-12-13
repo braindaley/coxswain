@@ -301,6 +301,31 @@ class WorkoutChartDataTest {
         assertEquals(100, result.intervalResult(result.phases.first()).meters)
         assertEquals(100, result.intervalResult(result.phases.last()).meters)
     }
+    @Test fun missingBoundaryMetersOnlyReconcileWhenSavedTotalsFitTheRecordedRange() {
+        val p = Program.meters("Repeats", 500, Difficulty.HARD).apply {
+            addSegment(Segment(Difficulty.REST).setDuration(60))
+            addSegment(Segment(Difficulty.HARD).setDistance(500))
+        }
+        val workout = row(360, p).apply {
+            status.set(WorkoutStatus.COMPLETED)
+            distance.set(1020)
+            planActiveDistance.set(1001)
+            planActiveSeconds.set(300)
+        }
+        val first = sample(150,index=0,distance=499)
+        fun result() = chart(workout, first,
+            sample(151,index=1,stepStart=150,distance=502).apply { difficulty.set(Difficulty.REST) },
+            sample(210,index=1,stepStart=150,distance=520).apply { difficulty.set(Difficulty.REST) },
+            sample(360,index=2,stepStart=210,distance=1019))
+        val recovered = result()
+        assertTrue(recovered.phases.all { it.estimated })
+        assertEquals(listOf(501,19,500), recovered.phases.map { recovered.intervalResult(it).meters })
+        assertEquals(499,first.distance.get())
+        workout.planActiveDistance.set(1010)
+        val uncertain = result()
+        assertEquals(499,uncertain.intervalResult(uncertain.phases.first()).meters)
+    }
+
     @Test fun workAndRestTotalsAreSeparateInIntervalBreakdown() {
         val program = Program.minutes("Intervals", 1, Difficulty.MEDIUM).apply {
             getSegment(0).setDuration(20); addSegment(Segment(Difficulty.REST).setDuration(10))

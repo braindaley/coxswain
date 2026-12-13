@@ -45,7 +45,7 @@ class LiveGoalFeedbackTest {
     @Test fun splitFeedbackUsesExactPrescribedSecondsAndExplicitDirection() {
         val work = Segment(Difficulty.MEDIUM).setSpeed(233) // Encoded m/s rounds away from 3:35.
         fun feedback(speed: Int) = goalDisplay(ValueBinding.SPLIT,work,Measurement().apply { this.speed=speed },false,215)!!
-        assertEquals("3:35 /500 m",feedback(233).target)
+        assertEquals("3:35",feedback(233).target)
         assertEquals("On target",feedback(233).feedback)
         assertEquals("15 s faster",feedback(250).feedback)
         assertEquals(1,feedback(250).state)

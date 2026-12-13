@@ -53,14 +53,14 @@ class LiveRowAccessibilityTest {
     @Test
     fun metricIsReadOnlyUntilDisplayEditingIsEnabled() {
         val gym = Gym.instance(ApplicationProvider.getApplicationContext())
-        compose.runOnUiThread { gym.onMeasured(Measurement()) }
+        compose.runOnUiThread { gym.deselect(); gym.onMeasured(Measurement()) }
         compose.setContent {
             CoxswainTheme {
                 MetricCell(ValueBinding.DURATION, gym, isEditing = false, onClick = {})
             }
         }
 
-        compose.onNodeWithContentDescription("DURATION 00:00")
+        compose.onNodeWithContentDescription("DURATION 0:00")
             .assertIsNotEnabled()
     }
 

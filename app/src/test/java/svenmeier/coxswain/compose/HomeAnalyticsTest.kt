@@ -60,4 +60,18 @@ class HomeAnalyticsTest {
         val yesterdayOnly = listOf(Workout().apply { start.set(startOfDay(now) - 86_400_000L) })
         assertEquals(1, rowingStreak(yesterdayOnly, now))
     }
+
+    @Test fun weeklyBucketsAndStreaksFollowLocalDaysAcrossClockChanges() {
+        val original = java.util.TimeZone.getDefault()
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/Los_Angeles"))
+            for ((month, sunday) in listOf(Calendar.MARCH to 8, Calendar.NOVEMBER to 1)) {
+                val day = instant(2026,month,sunday)
+                val monday = instant(2026,month,sunday+1)
+                val rows = listOf(day,monday).map { time -> Workout().apply { start.set(time) } }
+                assertEquals(1,homeBucketIndex("This week",startOfDay(day),monday))
+                assertEquals(2,rowingStreak(rows,monday))
+            }
+        } finally { java.util.TimeZone.setDefault(original) }
+    }
 }

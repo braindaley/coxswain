@@ -119,10 +119,9 @@ fun LiveRowScreen(
         }
     }
     // A resume notification still carries the last pre-pause measurement.
-    val baseline = remember(gym.sessionGeneration, activeSegment, gym.isPaused) {
-        movement
-    }
-    val inactive = idle || gym.isPaused || isRest || movement == baseline
+    var pausedMovement by remember(gym.sessionGeneration) { mutableStateOf<Pair<Int, Int>?>(null) }
+    if (gym.isPaused) SideEffect { pausedMovement = movement }
+    val inactive = idle || gym.isPaused || isRest || movement == pausedMovement
     val smoother = remember(gym.sessionGeneration, activeSegment, inactive) {
         LiveGoalSmoother(progress?.startMeasurement ?: Measurement())
     }

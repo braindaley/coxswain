@@ -22,7 +22,9 @@ class RestCountdownTest {
         assertEquals(178,clock.update(179,false,2000))
         assertEquals(178,clock.update(180,false,2100)) // Stale report cannot add time.
         assertEquals(177,clock.update(178,false,3000))
-        assertEquals(0,clock.update(1,false,180000))
+        assertEquals(1,clock.update(1,false,180000))
+        assertEquals(1,clock.update(1,false,190000))
+        assertEquals(0,clock.update(0,false,190100))
     }
     @Test fun pauseFreezesDisplayAndResumeDoesNotConsumePausedTime() {
         val clock = RestCountdown()

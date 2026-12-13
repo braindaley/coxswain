@@ -26,8 +26,12 @@ internal class LivePaceAverage {
         samples[raw.duration] = Measurement(raw)
         val start = raw.duration - 20
         // Keep the observation before the window edge so the starting counter can be interpolated.
-        while (samples.size > 1 && samples.higherKey(samples.firstKey()) <= start) samples.pollFirstEntry()
-        val first = samples.firstEntry().value
+        while (samples.size > 1) {
+            val nextTime = samples.higherKey(samples.firstKey()) ?: break
+            if (nextTime > start) break
+            samples.pollFirstEntry()
+        }
+        val first = samples.getValue(samples.firstKey())
         val fromTime = maxOf(start, first.duration)
         val span = raw.duration - fromTime
         if (span >= WARMUP_SECONDS && (lastUpdate == null || raw.duration - lastUpdate!! >= 5)) {

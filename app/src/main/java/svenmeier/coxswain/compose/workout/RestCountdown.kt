@@ -11,8 +11,9 @@ internal class RestCountdown {
         val previousTime = lastTime
         lowestReport = minOf(lowestReport, reportedSeconds.coerceAtLeast(0))
         val upper = lowestReport * 1000L
-        // Smooth packet jitter for one second. Only recorded progress can end rest.
-        val lower = if (lowestReport > 0) maxOf(1000L, upper - 1000L) else 0L
+        // Round up for display. Keep the fractional part of the displayed second
+        // when bounding the lead, or stale packets gradually slow the countdown.
+        val lower = if (lowestReport > 0) maxOf(1L, upper - 1999L) else 0L
         if (previousTime == null) remaining = upper
         else if (!wasPaused) remaining -= (nowMillis - previousTime).coerceAtLeast(0)
         remaining = remaining.coerceIn(lower, upper)

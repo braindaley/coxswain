@@ -47,7 +47,7 @@ class SplitGoalScreenTest {
                 assertEquals(color.toArgb(),tile.captureToImage().toPixelMap()[2,2].toArgb())
                 compose.onNodeWithText("Target 24 SPM",substring=true).assertIsDisplayed()
                 compose.onNodeWithText("Now ",substring=true).assertDoesNotExist()
-                compose.onNodeWithText("━ Saved best").assertIsDisplayed()
+                compose.onNodeWithText("━ Saved · Rowing").assertIsDisplayed()
                 compose.onNodeWithText("20 m behind").assertIsDisplayed()
             }
             checkRate(24,Color(0xFF126B4D))
@@ -77,11 +77,24 @@ class SplitGoalScreenTest {
                 gym.onMeasured(Measurement().apply { duration=1;distance=4;speed=250;strokeRate=24;power=75 })
             }
             compose.setContent { CoxswainTheme { LiveRowScreen(gym,tick,{},{},{}) } }
-            compose.onNodeWithText("Hold 3:35 /500 m").assertIsDisplayed()
+            compose.onNodeWithText("Finding your pace").assertIsDisplayed()
+            fun sample(t: Int, meters: Int) {
+                compose.runOnUiThread {
+                    gym.onMeasured(Measurement().apply {
+                        duration=t;distance=meters;strokes=t/2;strokeRate=24;power=75
+                    })
+                    tick++
+                }
+                compose.waitForIdle()
+            }
+            sample(5,14)
+            sample(9,24)
+            compose.onNodeWithText("Hold 3:35",substring=true).assertIsDisplayed()
             compose.onNodeWithText("15 s faster").assertIsDisplayed()
-            compose.onNodeWithText("Now ",substring=true).assertDoesNotExist()
+            if (splitChosen) compose.onNodeWithText("Now ",substring=true).assertDoesNotExist()
+            else compose.onNodeWithText("Now 3:20 · Hold 3:35").assertIsDisplayed()
             if(splitChosen) {
-                val tile=compose.onNodeWithContentDescription("LIVE SPLIT 3:20, target 3:35 /500 m")
+                val tile=compose.onNodeWithContentDescription("LIVE SPLIT 3:20, target 3:35")
                 tile.assertIsDisplayed()
                 assertEquals(Color(0xFF126B4D).toArgb(),tile.captureToImage().toPixelMap()[2,2].toArgb())
             } else {
@@ -90,12 +103,13 @@ class SplitGoalScreenTest {
             }
             val rate=compose.onNodeWithContentDescription("STROKE RATE 24")
             assertEquals(Color(0xFF042C3D).toArgb(),rate.captureToImage().toPixelMap()[2,2].toArgb())
-            compose.runOnUiThread {
-                gym.onMeasured(Measurement().apply { duration=6;distance=20;speed=220;strokeRate=36;power=75 });tick++
-            }
+            sample(20,45) // A gap clears the rolling window.
+            compose.onNodeWithText("Finding your pace").assertIsDisplayed()
+            sample(25,56)
+            sample(30,67)
             compose.onNodeWithText("12 s slower").assertIsDisplayed()
             if(splitChosen) {
-                val tile=compose.onNodeWithContentDescription("LIVE SPLIT 3:47, target 3:35 /500 m")
+                val tile=compose.onNodeWithContentDescription("LIVE SPLIT 3:47, target 3:35")
                 assertEquals(Color(0xFF7A2836).toArgb(),tile.captureToImage().toPixelMap()[2,2].toArgb())
             }
             assertEquals(layout,prefs.getString("metric_bindings",null))
