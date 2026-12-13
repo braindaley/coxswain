@@ -19,6 +19,11 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import svenmeier.coxswain.plans.BrianPlanStore
+import svenmeier.coxswain.plans.BrianWorkout
+import svenmeier.coxswain.plans.HeartRow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -295,6 +300,9 @@ fun LiveRowScreen(
                         onMetricSelected = { selectedSlotIndex = it },
                         modifier = Modifier.weight(1f).fillMaxWidth()
                     )
+                }
+                if (gym.isBrianPlanSession && !isEditingDisplay && !gym.isPaused) {
+                    BrianPulseCue(gym, activeSegment, refreshTick)
                 }
                 LiveRowStatus(gym, visibleRest, refreshTick, feedbackMeasurement, activeMetrics, comparison)
             }
@@ -969,4 +977,41 @@ internal fun getValueForBinding(binding: ValueBinding, gym: Gym): Int {
         ValueBinding.DELTA_DURATION -> liveRaceComparison(gym)?.seconds ?: 0
         else -> 0
     }
+}
+
+@Composable
+private fun BrianPulseCue(gym: Gym, segment: Segment?, tick: Int) {
+    val context = LocalContext.current
+    val zones = remember(gym.current) {
+        HeartRateZones.decode(gym.current?.heartRateZones?.get() ?: HeartRateZones.freeze(context))?.asTraining()
+    }
+    val pulse = gym.livePulse
+    val steady = segment?.name?.get()?.endsWith("steady") == true
+    val previous by produceState<HeartRow?>(null, segment, gym.sessionGeneration, gym.current?.start?.get()) {
+        value = null
+        val row = gym.current
+        if (steady && segment != null && row != null) {
+            val kind = if (row.planSession.get() == 5) BrianWorkout.ENDURANCE else BrianWorkout.STEADY
+            val format = if (segment.distance.get() > 0) "${segment.distance.get()} m" else "${segment.duration.get()/60} min"
+            value = withContext(Dispatchers.IO) {
+                BrianPlanStore(context, gym).heartHistory(until = row.start.get()-1, only = kind, latestFormat = format).firstOrNull()
+            }
+        }
+    }
+    val reference = previous?.let { " · Prior avg ${it.pulse}" }.orEmpty()
+    val easy = segment?.difficulty?.get() == Difficulty.EASY
+    val high = steady && zones != null && pulse >= zones.vigorous
+    var since by remember(segment) { mutableLongStateOf(0L) }
+    LaunchedEffect(tick, high) {
+        if (!high) since = 0L else if (since == 0L) since = android.os.SystemClock.elapsedRealtime()
+    }
+    val cue = when {
+        pulse <= 0 -> "HR unavailable · Row by feel"
+        high && since > 0 && android.os.SystemClock.elapsedRealtime()-since >= 30000 -> "$pulse bpm · Above Z2 · Ease slightly"
+        steady && zones != null -> "$pulse bpm · Z2 ${zones.bounds(1)}$reference"
+        segment?.difficulty?.get() == Difficulty.REST -> "$pulse bpm · Recover gently"
+        easy -> "$pulse bpm · " + if (steady) "Steady$reference" else "Keep it easy"
+        else -> "$pulse bpm · Keep your effort even"
+    }
+    Text(cue, color = Color(0xFFC5D7E2), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }

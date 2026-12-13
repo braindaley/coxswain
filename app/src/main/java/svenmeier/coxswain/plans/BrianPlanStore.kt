@@ -17,6 +17,7 @@ import java.time.temporal.TemporalAdjusters
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.ensureActive
 
 internal data class BrianState(
     val enrollment: String,
@@ -195,6 +196,26 @@ internal class BrianPlanStore(context: Context, private val gym: Gym) {
     }
 
     private fun effortKey(workout: Workout) = "brian_effort_${workout.planEnrollment.get()}_${workout.start.get()}"
+
+    suspend fun heartHistory(since: LocalDate = LocalDate.MIN, until: Long = Long.MAX_VALUE,
+                             only: BrianWorkout? = null, latestFormat: String? = null): List<HeartRow> {
+        val job = kotlin.coroutines.coroutineContext
+        return gym.getAllWorkouts().list().asSequence().filter {
+            it.planEnrollment.get()?.startsWith(BRIAN_ENROLLMENT_PREFIX) == true &&
+                it.start.get() <= until && !it.rowDate().isBefore(since) &&
+                it.status.get() in listOf(WorkoutStatus.COMPLETED, WorkoutStatus.ENDED_EARLY)
+        }.sortedByDescending { it.start.get() }.mapNotNull { row ->
+            job.ensureActive()
+            val session = catalog.weeks.getOrNull((row.planWeek.get() ?: 0)-1)
+                ?.getOrNull(row.planSession.get() ?: -1) ?: return@mapNotNull null
+            if (only != null && session.kind != only) return@mapNotNull null
+            heartRow(row, session, gym.getSnapshots(row).list().map {
+                Beat(it.duration.get(), it.distance.get(), it.pulse.get() ?: 0,
+                    it.intervalIndex.get(), it.recordedAt.get() ?: 0L, it.strokes.get())
+            }, effort(row))
+        }.filter { latestFormat == null || (it.complete && it.format == latestFormat && it.pulse != null) }
+            .take(if (latestFormat == null) Int.MAX_VALUE else 1).toList().asReversed()
+    }
 
     fun pieces(workout: Workout): List<BrianPiece> {
         val program = WorkoutDefinition.thaw(workout.programDefinition.get()) ?: return emptyList()

@@ -80,13 +80,15 @@ internal fun BrianPlanScreen(
     fun back() {
         when {
             picked >= 0 -> { picked = -1; moving = false; problem = "" }
-            viewedWeek > 0 -> viewedWeek = 0
+            viewedWeek != 0 -> viewedWeek = 0
             else -> onBack()
         }
     }
 
-    TrainingPlanPage(if (viewedWeek == 0) BRIAN_NAME else "Week $viewedWeek", ::back) {
-        if (viewedWeek == 0) {
+    TrainingPlanPage(if (viewedWeek <= 0) BRIAN_NAME else "Week $viewedWeek", ::back) {
+        if (viewedWeek < 0) {
+            BrianProgress(store, refreshKey)
+        } else if (viewedWeek == 0) {
             if (state == null) {
                 Text("24 weeks of daily rowing", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 Text("Build Saturday from 5,000 to 7,000 m, alternate faster sessions with easy rows, and check your 2K every other week.", color = PlanMuted)
@@ -117,6 +119,7 @@ internal fun BrianPlanScreen(
                 Text("Key rows count toward completion. Easy rows help you build a daily routine.", color = PlanMuted)
                 if (!state.finished) Text("Week ${state.week} · ${state.start.planDay()}–${state.end.planDay()}",
                     color = PlanBlue, fontWeight = FontWeight.Bold)
+                OutlinedButton(onClick = { viewedWeek = -1 }, modifier = Modifier.fillMaxWidth()) { Text("Heart rate & progress") }
                 if (!active || state.finished) {
                     PlanCard { Text(if (state.finished) "24-week plan finished" else "Saved progress", fontWeight = FontWeight.Bold) }
                     if (!state.finished) PlanPrimaryButton("Resume Brian’s Plan") { onEnroll(false) }
@@ -240,6 +243,7 @@ internal fun BrianPlanScreen(
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(session.advice)
+                    if (canStart) PreviousHeart(store, session)
                     if (scheduled.reps > session.reps) Text("Repeat this rep count until you have an even session that feels repeatable.")
                     if (scheduled.meters > session.meters) Text("Build from your last completed long row before taking the full scheduled increase.")
                     if (evaluation?.target != null) Text("Reference split · ${splitLabel(evaluation.target)}")
@@ -305,7 +309,8 @@ internal fun BrianWorkoutProgress(workout: Workout) {
             Text("Work average · ${splitLabel(average(pieces))}")
             pieces.forEachIndexed { index, piece -> Text("Rep ${index + 1} · ${splitLabel(piece.split)}") }
         }
-        if (pieces.isNotEmpty() && (isInterval || session.kind == BrianWorkout.EVALUATION)) {
+        HeartResult(store, workout.start.get(), session.kind)
+        run {
             Text("How hard did the work feel?")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 (1..5).forEach { rating ->
@@ -313,7 +318,7 @@ internal fun BrianWorkoutProgress(workout: Workout) {
                         label = { Text(rating.toString()) })
                 }
             }
-            Text("1 Very easy · 3 Could do another · 5 Too hard", style = MaterialTheme.typography.bodySmall)
+            Text("1 Very easy · 2 Easy · 3 Could do another · 4 Hard · 5 Too hard", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

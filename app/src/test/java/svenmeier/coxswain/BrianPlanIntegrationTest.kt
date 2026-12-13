@@ -145,6 +145,68 @@ class BrianPlanIntegrationTest {
         assertEquals(brian, store.state(later, active = false))
     }
 
+    @Test fun recordedEvaluationSurvivesRestartOfPlanAndShortenedCooldown() {
+        val state = store.enroll(sunday)
+        val session = store.catalog[2][1]
+        gym.startPlanSession(session.program(150),state.enrollment,2,1,1,"SPEED_PHASE",150,0,null)
+        gym.onMeasured(measurement(480,1400).apply { setPulse(90) })
+        for (t in 1..600) gym.onMeasured(measurement(480+t,1400+t*10/3).apply { setPulse(135) })
+        gym.onMeasured(measurement(1090,3420).apply { setPulse(105) })
+        val row = gym.endEarly()
+        store.recordEffort(row,3)
+        store.enroll(sunday.plusWeeks(1))
+        val saved = kotlinx.coroutines.runBlocking {
+            store.heartHistory(only = BrianWorkout.EVALUATION, latestFormat = "2000 m").single()
+        }
+        assertEquals(135,saved.pulse)
+        assertEquals(3,saved.effort)
+        assertEquals(150,saved.target)
+        assertTrue(saved.complete)
+    }
+
+    @Test fun matchedRowsIsolateTheSteadyWorkAndRespectPaceTolerance() {
+        val session = store.catalog[1][1]
+        val row = svenmeier.coxswain.gym.Workout(session.program())
+        row.status.set(WorkoutStatus.COMPLETED)
+        row.heartRateZones.set(HeartRateZones.training(200).encode())
+        val beats = listOf(Beat(180,500,100,0,0)) + (1..1500).map {
+            Beat(180+it,500+it*10/3,130,1,0,it/3)
+        } + Beat(1800,5800,90,2,0)
+        val result = heartRow(row,session,beats,3)!!
+        assertEquals(130,result.pulse)
+        assertEquals(150.0,result.split!!,0.001)
+        assertEquals(1500,result.zones[1])
+        assertEquals(20,result.rate)
+        assertEquals(0.0,result.drift!!,0.001)
+        assertTrue(result.samePace(result.copy(start=1,split=152.0)))
+        assertFalse(result.samePace(result.copy(start=1,split=152.1)))
+        assertFalse(result.samePace(result.copy(start=1,format="30 min")))
+        assertFalse(result.samePace(result.copy(start=1,pulse=null)))
+    }
+
+    @Test fun missingSecondsAndDuplicatesCannotInventHeartCoverage() {
+        val samples = (1..80).map { Beat(it,it*3,130,0,0) }
+        assertEquals(130,samples.meanPulse(100))
+        assertNull((samples.drop(1)+samples.last()+Beat(81,1,0,0,0)).meanPulse(100))
+        assertNull(drift(samples,0,100))
+    }
+
+    @Test fun driftRequiresStableSpeedAndReliableHalves() {
+        val beats = (1..1500).map { Beat(it,it*3,if (it <= 900) 120 else 132,0,0) }
+        assertEquals(9.09,drift(beats,0,1500)!!,0.01)
+        assertNull(drift(beats.dropLast(250),0,1500))
+        assertNull(drift(beats.map { if(it.second > 900) it.copy(meters=it.meters+500) else it },0,1500))
+    }
+
+    @Test fun recoveryRejectsPausesAndDoesNotInventTwoMinuteSample() {
+        val end = Beat(100,500,155,1,100000)
+        val one = Beat(160,600,130,2,160000)
+        val two = Beat(220,700,115,2,220000)
+        assertEquals(Recovery(155,25,40),recoveryAt(end,listOf(one,two)))
+        assertEquals(Recovery(155,25,null),recoveryAt(end,listOf(one)))
+        assertNull(recoveryAt(end,listOf(one.copy(wall=190000)))!!.one)
+    }
+
     private fun measurement(seconds: Int, meters: Int) = Measurement().apply {
         setDuration(seconds)
         setDistance(meters)
