@@ -1,16 +1,11 @@
 package svenmeier.coxswain.compose
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -24,7 +19,7 @@ import java.time.format.DateTimeFormatter
 
 @Composable
 internal fun PlansHomeCard(active: String?, detail: String?, next: String?, onOpen: () -> Unit, onNext: () -> Unit) {
-    TrainingCard {
+    PlanCard {
         Text(active ?: "Plans", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(detail ?: "Choose Pete’s Plan or Brian’s Plan.")
         if (next != null) Button(onClick = onNext, modifier = Modifier.fillMaxWidth()) { Text(next) }
@@ -35,14 +30,14 @@ internal fun PlansHomeCard(active: String?, detail: String?, next: String?, onOp
 
 @Composable
 internal fun PlansScreen(active: String?, onBack: () -> Unit, onPete: () -> Unit, onBrian: () -> Unit) {
-    TrainingPage("Plans", onBack) {
-        TrainingCard {
+    TrainingPlanPage("Plans", onBack) {
+        PlanCard {
             Text("Pete’s Plan", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text("24 weeks · Three required rows and two optional rows each week.")
             if (active == "pete") Text("Active plan", color = MaterialTheme.colorScheme.primary)
             Button(onClick = onPete) { Text("View Pete’s Plan") }
         }
-        TrainingCard {
+        PlanCard {
             Text(BRIAN_NAME, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text("24 weeks · Daily rowing, gradual Saturday distance increases, and a controlled 2K check-in every other week.")
             if (active == "brian") Text("Active plan", color = MaterialTheme.colorScheme.primary)
@@ -66,6 +61,8 @@ internal fun BrianPlanScreen(
     val state = remember(refreshKey, revision, active) { store.state(active = active) }
     val records = remember(state, refreshKey, revision) { state?.let { store.workouts(it.enrollment) }.orEmpty() }
     var viewedWeek by rememberSaveable { mutableIntStateOf(0) }
+    var chartMetric by rememberSaveable { mutableStateOf("meters") }
+    var chartWeek by rememberSaveable { mutableIntStateOf(0) }
     var picked by rememberSaveable { mutableIntStateOf(-1) }
     var moving by rememberSaveable { mutableStateOf(false) }
     var problem by rememberSaveable { mutableStateOf("") }
@@ -81,28 +78,30 @@ internal fun BrianPlanScreen(
         }
     }
     fun back() {
-        if (viewedWeek > 0) viewedWeek = 0 else onBack()
+        when {
+            picked >= 0 -> { picked = -1; moving = false; problem = "" }
+            viewedWeek > 0 -> viewedWeek = 0
+            else -> onBack()
+        }
     }
 
-    TrainingPage(if (viewedWeek == 0) BRIAN_NAME else "Week $viewedWeek", ::back) {
+    TrainingPlanPage(if (viewedWeek == 0) BRIAN_NAME else "Week $viewedWeek", ::back) {
         if (viewedWeek == 0) {
             if (state == null) {
-                Text("24 weeks of daily rowing", style = MaterialTheme.typography.headlineSmall)
-                Text("Build Saturday from 5,000 to 7,000 m, alternate faster sessions with easy rows, and check your 2K every other week.")
-                Text("The opening week is about ${store.catalog[1].sumOf { it.estimate() }} minutes. Start when that is a comfortable weekly workload.")
+                Text("24 weeks of daily rowing", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text("Build Saturday from 5,000 to 7,000 m, alternate faster sessions with easy rows, and check your 2K every other week.", color = PlanMuted)
+                Text("The opening week is about ${store.catalog[1].sumOf { it.estimate() }} minutes. Start when that is a comfortable weekly workload.", color = PlanMuted)
                 val nextStart = today.with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.SUNDAY))
-                Text("Week 1 begins ${nextStart.planDay()}")
-                Button(onClick = { onEnroll(false) }) { Text("Start Brian’s Plan") }
-            } else if (!active || state.finished) {
-                Text(if (state.finished) "Plan finished" else "Saved progress · Week ${state.week}")
-                if (!state.finished) Button(onClick = { onEnroll(false) }) { Text("Resume Brian’s Plan") }
-                OutlinedButton(onClick = { onEnroll(true) }) { Text("Start over") }
+                Text("Week 1 begins ${nextStart.planDay()}", color = PlanBlue, fontWeight = FontWeight.Bold)
+                PlanCard {
+                    Text("Week 1 preview", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    store.catalog[1].forEach { session ->
+                        PlanWorkoutRow(session.slot + 1, session.title, session.day.dayLabel, session.description(), session.estimate(), false, null)
+                    }
+                }
+                PlanPrimaryButton("Start week 1") { onEnroll(false) }
             } else {
-                Text("Week ${state.week} · ${state.start.planDay()} to ${state.end.planDay()}",
-                    style = MaterialTheme.typography.headlineSmall)
-                Button(onClick = { viewedWeek = state.week }) { Text("View current week") }
-            }
-            if (state != null) {
                 val completed = records.filter { it.status.get() == WorkoutStatus.COMPLETED }
                 val completedWeeks = (1..24).count { week ->
                     val keySlots = store.catalog.keyRows(week).map { it.slot }
@@ -114,7 +113,30 @@ internal fun BrianPlanScreen(
                     svenmeier.coxswain.gym.WorkoutDefinition.thaw(workout.programDefinition.get())?.getSegments()
                         ?.firstOrNull { it.distance.get() > 0 }?.distance?.get()
                 }.maxOrNull() }
-                Text("$completedWeeks of 24 weeks with key rows complete")
+                Text("$completedWeeks of 24 weeks complete", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text("Key rows count toward completion. Easy rows help you build a daily routine.", color = PlanMuted)
+                if (!state.finished) Text("Week ${state.week} · ${state.start.planDay()}–${state.end.planDay()}",
+                    color = PlanBlue, fontWeight = FontWeight.Bold)
+                if (!active || state.finished) {
+                    PlanCard { Text(if (state.finished) "24-week plan finished" else "Saved progress", fontWeight = FontWeight.Bold) }
+                    if (!state.finished) PlanPrimaryButton("Resume Brian’s Plan") { onEnroll(false) }
+                    OutlinedButton(onClick = { onEnroll(true) }) { Text("Start over") }
+                } else {
+                    PlanPrimaryButton(if (state.pending) "Review current week" else "View current week") {
+                        viewedWeek = state.week
+                    }
+                }
+                val totals = remember(records) {
+                    val byWeek = records.groupBy { it.planWeek.get() }
+                    (1..24).map { week ->
+                        val workouts = byWeek[week].orEmpty()
+                        workouts.sumOf { it.distance.get() ?: 0 } to workouts.sumOf { it.duration.get() ?: 0 }
+                    }
+                }
+                val selected = chartWeek.takeIf { it > 0 } ?: state.week
+                val count = store.rowsFor(state, selected, records).values.count { it.status.get() == WorkoutStatus.COMPLETED }
+                PlanProgressChart(totals, "$count/7 rows", chartMetric, selected,
+                    onMetric = { chartMetric = it }, onWeek = { chartWeek = it })
                 if (longest != null) Text("Longest completed Saturday · ${"%,d".format(longest)} m")
                 if (state.finished) {
                     val intervals = completed.filter { it.planSession.get() in listOf(0, 3) }.mapNotNull { workout ->
@@ -130,68 +152,58 @@ internal fun BrianPlanScreen(
                 val evaluation = remember(records) { store.evalComparison(records, state.enrollment) }
                 if (evaluation.latest != null) EvaluationSummary(evaluation)
             }
-            Text("Saturday progression", style = MaterialTheme.typography.titleLarge)
-            (1..24).chunked(4).forEach { block ->
-                TrainingCard {
-                    Text("Weeks ${block.first()}–${block.last()}", fontWeight = FontWeight.Bold)
-                    block.forEach { week ->
-                        val completed = state?.let { store.rowsFor(it, week, records).values.count { row -> row.status.get() == WorkoutStatus.COMPLETED } }
-                        Row(
-                            Modifier.fillMaxWidth().clickable { viewedWeek = week }.padding(vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Week $week · ${store.catalog[week][5].title}")
-                            Text(if (completed == null) "View" else "$completed/7 rows")
-                        }
-                    }
-                }
+            PlanWeeksGrid(state?.week, 7, onWeek = { viewedWeek = it }) { week ->
+                val count = state?.let { store.rowsFor(it, week, records).values.count { row -> row.status.get() == WorkoutStatus.COMPLETED } } ?: 0
+                PlanWeekDisplay(count, "Sat · ${store.catalog[week][5].title}")
             }
         } else {
             val weekRows = store.catalog[displayWeek]
             val current = active && state != null && state.week == displayWeek && !state.finished
+            Text(if (displayWeek % 4 == 0) "Lighter week" else "Seven days of rowing",
+                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             if (current) {
-                Text("${state.start.planDay()} to ${state.end.planDay()}")
-                if (state.pending) TrainingCard {
+                Text("${state.start.planDay()}–${state.end.planDay()}", color = PlanBlue, fontWeight = FontWeight.Bold)
+                if (state.pending) PlanCard {
                     val changes = if (state.week < 24) store.catalog.increasesAfter(state.week) else emptyList()
                     val missing = store.catalog.keyRows(state.week).any { rows[it.slot]?.status?.get() != WorkoutStatus.COMPLETED }
-                    Text("Review this week", fontWeight = FontWeight.Bold)
+                    Text("Review this week", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     changes.forEach { Text(it) }
                     if (missing) Text("Some key rows were missed or shortened. Consider repeating this week.")
-                    Button(onClick = { viewedWeek = store.decide(missing)?.week ?: viewedWeek; revision++ }) {
+                    Button(onClick = { viewedWeek = store.decide(missing)?.week ?: viewedWeek; revision++ }, modifier = Modifier.fillMaxWidth()) {
                         Text(if (missing) "Repeat this week" else "Continue")
                     }
-                    OutlinedButton(onClick = { viewedWeek = store.decide(!missing)?.week ?: viewedWeek; revision++ }) {
+                    OutlinedButton(onClick = { viewedWeek = store.decide(!missing)?.week ?: viewedWeek; revision++ }, modifier = Modifier.fillMaxWidth()) {
                         Text(if (missing) "Continue" else "Repeat this week")
                     }
                 }
             }
+            Text("${rows.values.count { it.status.get() == WorkoutStatus.COMPLETED }} of 7 rows complete",
+                color = PlanBlue, fontWeight = FontWeight.Bold)
             if (rows.isNotEmpty()) {
-                Text("${rows.values.count { it.status.get() == WorkoutStatus.COMPLETED }} of 7 rows complete")
                 val recorded = records.filter { it.planWeek.get() == displayWeek }
                 val meters = recorded.sumOf { it.distance.get() ?: 0 }
                 val seconds = recorded.sumOf { it.duration.get() ?: 0 }
-                Text("${"%,d".format(meters)} m · ${seconds / 60} min recorded across attempts")
+                Text("${"%,d".format(meters)} m · ${seconds / 60} min recorded across attempts", color = PlanMuted)
             }
-            if (displayWeek % 4 == 0) Text("Lighter week")
-            weekRows.sortedBy { session -> state?.takeIf { current }?.date(session.slot)?.dayOfWeek?.value ?: session.day.value }
-                .forEach { session ->
-                    val date = state?.takeIf { current }?.date(session.slot)
-                    val outcome = rows[session.slot]?.status?.get()
-                    val skipped = current && state?.skipped?.contains(session.slot) == true
-                    val effective = if (current) remember(session, records) { store.effective(session, records) } else session
-                    TrainingCard {
-                        Column(Modifier.fillMaxWidth().clickable { picked = session.slot }) {
-                            Text(date?.planDay() ?: session.day.dayLabel, style = MaterialTheme.typography.labelLarge)
-                            Text(effective.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text(when {
-                                outcome == WorkoutStatus.COMPLETED -> "Complete"
-                                skipped -> "Skipped"
-                                outcome == WorkoutStatus.ENDED_EARLY -> "Shortened"
-                                else -> "About ${effective.estimate()} min"
-                            })
+            PlanCard {
+                Text("SCHEDULED ROWS", color = PlanMuted, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                weekRows.sortedBy { session -> state?.takeIf { current }?.date(session.slot)?.dayOfWeek?.value ?: session.day.value }
+                    .forEachIndexed { index, session ->
+                        val date = state?.takeIf { current }?.date(session.slot)
+                        val outcome = rows[session.slot]?.status?.get()
+                        val skipped = current && state?.skipped?.contains(session.slot) == true
+                        val effective = if (current) remember(session, records) { store.effective(session, records) } else session
+                        val day = date?.planDay() ?: session.day.dayLabel
+                        val status = when {
+                            outcome == WorkoutStatus.COMPLETED -> "Completed"
+                            skipped -> "Skipped"
+                            outcome == WorkoutStatus.ENDED_EARLY -> "Shortened"
+                            else -> null
                         }
+                        PlanWorkoutRow(index + 1, effective.title, if (status == null) day else "$day · $status",
+                            effective.description(), effective.estimate(), outcome == WorkoutStatus.COMPLETED) { picked = session.slot }
                     }
-                }
+            }
         }
     }
 
@@ -282,7 +294,7 @@ internal fun BrianWorkoutProgress(workout: Workout) {
     if (week !in 1..24 || slot !in 0..6) return
     val session = store.catalog[week][slot]
     val isInterval = session.kind in listOf(BrianWorkout.SPEED, BrianWorkout.AEROBIC)
-    TrainingCard {
+    PlanCard {
         Text("$BRIAN_NAME · Week $week", fontWeight = FontWeight.Bold)
         Text(if (workout.status.get() == WorkoutStatus.COMPLETED) "Plan row complete" else "Shortened · Saved in History")
         if (pieces.isNotEmpty() && session.kind == BrianWorkout.EVALUATION) {
@@ -306,24 +318,14 @@ internal fun BrianWorkoutProgress(workout: Workout) {
     }
 }
 
-@Composable
-private fun TrainingPage(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-            Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
-    }
-}
-
-@Composable
-private fun TrainingCard(content: @Composable ColumnScope.() -> Unit) {
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
-    }
-}
-
 private fun LocalDate.planDay(): String = format(DateTimeFormatter.ofPattern("EEE, MMM d"))
+
+
+private fun BrianSession.description(): String = when (kind) {
+    BrianWorkout.EASY -> "Easy row"
+    BrianWorkout.STEADY -> "Steady row"
+    BrianWorkout.EVALUATION -> "Warm-up · 2,000 m evaluation · cooldown"
+    BrianWorkout.SPEED -> if (easier) "Controlled reps · 90 sec easy between reps" else "90 sec easy between reps"
+    BrianWorkout.AEROBIC -> "3 min easy between reps"
+    BrianWorkout.ENDURANCE -> "Saturday distance"
+}

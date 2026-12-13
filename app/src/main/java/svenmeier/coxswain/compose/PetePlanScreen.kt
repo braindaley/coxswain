@@ -34,9 +34,9 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.max
 
-private val PlanBlue: Color
+internal val PlanBlue: Color
     @Composable get() = MaterialTheme.colorScheme.primary
-private val PlanMuted: Color
+internal val PlanMuted: Color
     @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
 
 @Composable
@@ -82,120 +82,83 @@ fun PetePlanScreen(
             else -> onBack()
         }
     }
-    BackHandler { goBack() }
-
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Row(
-            Modifier.fillMaxWidth().background(if(MaterialTheme.colorScheme.surface.luminance() < .4f) MaterialTheme.colorScheme.primaryContainer else Color(0xFF0B63F6)).height(76.dp).padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = ::goBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White) }
-            Text(
-                when (page) { "week" -> "Week $viewWeek"; else -> "Pete's Plan" },
-                color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold
-            )
-        }
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            when (page) {
-                "intro" -> {
-                    Text("24 weeks of steady progress", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Text("Pete's Plan builds your indoor rowing gradually. Each Sunday–Saturday week has three required rows and two optional rows. Pick the full row that fits your day.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val firstEnd = LocalDate.now().with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.SATURDAY))
-                    Text("Start today · Week 1 ends ${planDate(firstEnd)}", color = PlanBlue, fontWeight = FontWeight.Bold)
-                    PlanCard {
-                        Text("Week 1 preview", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(8.dp))
-                        store.catalog.weeks[0].forEach { session ->
-                            SessionRow(session, false, store.timeEstimate(session, planState), onClick = {})
-                        }
-                    }
-                    Button(
-                        onClick = { if (onEnrollment == null) { store.enroll(); revision++; page = "overview"; viewWeek = 1 } else onEnrollment(false) },
-                        modifier = Modifier.fillMaxWidth().height(54.dp),
-                        shape = RoundedCornerShape(27.dp)
-                    ) { Text("Start week 1", fontWeight = FontWeight.Bold) }
-                }
-                "overview" -> {
-                    val completed = store.completedWeeks(planState)
-                    Text("$completed of 24 weeks complete", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Text("Three required rows complete a week. Optional rows add training without affecting advancement.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (!planState.finished) Text(
-                        "Week ${planState.activeWeek} · ${planDateRange(planState)}",
-                        color = PlanBlue, fontWeight = FontWeight.Bold
-                    )
-                    if (active && planState.pendingRollover) RolloverCard(planState, store.requiredComplete(planState), onDecision = {
-                        store.resolveRollover(it); revision++; viewWeek = store.state().activeWeek
-                    })
-                    if (planState.finished) PlanCard { Text("24-week plan finished", fontWeight = FontWeight.Bold) }
-                    if (planState.started) PlanProgressChart(store, planState, chartMetric, selectedChartWeek,
-                        onMetric = { chartMetric = it }, onWeek = { selectedChartWeek = it })
-                    if (planState.started && !active && onEnrollment != null) {
-                        if (!planState.finished) Button(onClick = { onEnrollment(false) }) { Text("Resume Pete’s Plan") }
-                        OutlinedButton(onClick = { onEnrollment(true) }) { Text("Start over") }
-                    }
-                    if (planState.started && active) {
-                        TextButton(
-                            onClick = { confirmStop = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("Stop Pete's Plan", color = MaterialTheme.colorScheme.error) }
-                    }
-                    Text("All weeks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    (1..24).chunked(2).forEach { pair ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            pair.forEach { week ->
-                                val latestAttempt = store.latestAttempt(planState, week)
-                                val completion = store.weekCompletion(planState, week, latestAttempt)
-                                Card(
-                                    modifier = Modifier.weight(1f).clickable { viewWeek = week; page = "week" },
-                                    colors = CardDefaults.cardColors(containerColor = if (week == planState.activeWeek) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface),
-                                    shape = RoundedCornerShape(16.dp)
-                                ) {
-                                    Column(Modifier.padding(13.dp)) {
-                                        Text("Week $week", fontWeight = FontWeight.Bold)
-                                        Text("${completion.total}/5 rows", color = PlanBlue, fontWeight = FontWeight.Bold)
-                                        Text(completion.breakdown, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                                        LinearProgressIndicator(
-                                            progress = { completion.total / 5f },
-                                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                                            color = PlanBlue
-                                        )
-                                    }
-                                }
-                            }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
-                        }
+    TrainingPlanPage(if (page == "week") "Week $viewWeek" else "Pete's Plan", ::goBack) {
+        when (page) {
+            "intro" -> {
+                Text("24 weeks of steady progress", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text("Pete's Plan builds your indoor rowing gradually. Each Sunday–Saturday week has three required rows and two optional rows. Pick the full row that fits your day.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val firstEnd = LocalDate.now().with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.SATURDAY))
+                Text("Start today · Week 1 ends ${planDate(firstEnd)}", color = PlanBlue, fontWeight = FontWeight.Bold)
+                PlanCard {
+                    Text("Week 1 preview", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    store.catalog.weeks[0].forEach { session ->
+                        SessionRow(session, false, store.timeEstimate(session, planState), onClick = {})
                     }
                 }
-                else -> {
-                    val active = active && viewWeek == planState.activeWeek && !planState.finished
-                    val displayAttempt = store.latestAttempt(planState, viewWeek)
-                    val required = store.requiredComplete(planState, viewWeek, displayAttempt)
-                    Text("Five rows. Your order.", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    if (active) Text(planDateRange(planState), color = PlanBlue, fontWeight = FontWeight.Bold)
-                    val completion = store.weekCompletion(planState, viewWeek, displayAttempt)
-                    Text("${completion.total} of 5 rows complete", color = PlanBlue, fontWeight = FontWeight.Bold)
-                    Text(completion.breakdown, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (active && planState.pendingRollover) RolloverCard(planState, required, onDecision = {
-                        store.resolveRollover(it); revision++; viewWeek = store.state().activeWeek
-                    })
-                    PlanCard {
-                        Text("REQUIRED · SEPARATE DAYS", color = PlanMuted, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                        store.catalog.weeks[viewWeek - 1].take(3).forEach { session ->
-                            val done = store.completedWorkout(planState, viewWeek, displayAttempt, session.index) != null
-                            SessionRow(session, done, store.timeEstimate(session, planState)) { brief = session }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Text("OPTIONAL", color = PlanMuted, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                        store.catalog.weeks[viewWeek - 1].drop(3).forEach { session ->
-                            val done = store.completedWorkout(planState, viewWeek, displayAttempt, session.index) != null
-                            SessionRow(session, done, store.timeEstimate(session, planState)) { brief = session }
-                        }
-                    }
-                    if (active && required == 3) Text("Required rows complete. The next week starts Sunday.", color = PlanBlue, fontWeight = FontWeight.Bold)
+                PlanPrimaryButton("Start week 1") {
+                    if (onEnrollment == null) { store.enroll(); revision++; page = "overview"; viewWeek = 1 }
+                    else onEnrollment(false)
                 }
+            }
+            "overview" -> {
+                val completed = store.completedWeeks(planState)
+                Text("$completed of 24 weeks complete", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text("Three required rows complete a week. Optional rows add training without affecting advancement.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!planState.finished) Text(
+                    "Week ${planState.activeWeek} · ${planDateRange(planState)}",
+                    color = PlanBlue, fontWeight = FontWeight.Bold
+                )
+                if (active && planState.pendingRollover) RolloverCard(planState, store.requiredComplete(planState), onDecision = {
+                    store.resolveRollover(it); revision++; viewWeek = store.state().activeWeek
+                })
+                if (planState.finished) PlanCard { Text("24-week plan finished", fontWeight = FontWeight.Bold) }
+                if (planState.started) {
+                    val completion = store.weekCompletion(planState, selectedChartWeek, store.latestAttempt(planState, selectedChartWeek))
+                    PlanProgressChart(store.allWeeklyTotals(planState), "${completion.total}/5 rows · ${completion.breakdown}",
+                        chartMetric, selectedChartWeek, onMetric = { chartMetric = it }, onWeek = { selectedChartWeek = it })
+                }
+                if (planState.started && !active && onEnrollment != null) {
+                    if (!planState.finished) Button(onClick = { onEnrollment(false) }) { Text("Resume Pete’s Plan") }
+                    OutlinedButton(onClick = { onEnrollment(true) }) { Text("Start over") }
+                }
+                if (planState.started && active) {
+                    TextButton(
+                        onClick = { confirmStop = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Stop Pete's Plan", color = MaterialTheme.colorScheme.error) }
+                }
+                PlanWeeksGrid(planState.activeWeek, 5, onWeek = { viewWeek = it; page = "week" }) { week ->
+                    val completion = store.weekCompletion(planState, week, store.latestAttempt(planState, week))
+                    PlanWeekDisplay(completion.total, completion.breakdown)
+                }
+            }
+            else -> {
+                val active = active && viewWeek == planState.activeWeek && !planState.finished
+                val displayAttempt = store.latestAttempt(planState, viewWeek)
+                val required = store.requiredComplete(planState, viewWeek, displayAttempt)
+                Text("Five rows. Your order.", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                if (active) Text(planDateRange(planState), color = PlanBlue, fontWeight = FontWeight.Bold)
+                val completion = store.weekCompletion(planState, viewWeek, displayAttempt)
+                Text("${completion.total} of 5 rows complete", color = PlanBlue, fontWeight = FontWeight.Bold)
+                Text(completion.breakdown, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (active && planState.pendingRollover) RolloverCard(planState, required, onDecision = {
+                    store.resolveRollover(it); revision++; viewWeek = store.state().activeWeek
+                })
+                PlanCard {
+                    Text("REQUIRED · SEPARATE DAYS", color = PlanMuted, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    store.catalog.weeks[viewWeek - 1].take(3).forEach { session ->
+                        val done = store.completedWorkout(planState, viewWeek, displayAttempt, session.index) != null
+                        SessionRow(session, done, store.timeEstimate(session, planState)) { brief = session }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text("OPTIONAL", color = PlanMuted, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    store.catalog.weeks[viewWeek - 1].drop(3).forEach { session ->
+                        val done = store.completedWorkout(planState, viewWeek, displayAttempt, session.index) != null
+                        SessionRow(session, done, store.timeEstimate(session, planState)) { brief = session }
+                    }
+                }
+                if (active && required == 3) Text("Required rows complete. The next week starts Sunday.", color = PlanBlue, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -340,15 +303,14 @@ private fun RolloverCard(state: PetePlanState, required: Int, onDecision: (Boole
 }
 
 @Composable
-private fun PlanProgressChart(
-    store: PetePlanStore,
-    state: PetePlanState,
+internal fun PlanProgressChart(
+    totals: List<Pair<Int, Int>>,
+    selectedSummary: String,
     metric: String,
     selectedWeek: Int,
     onMetric: (String) -> Unit,
     onWeek: (Int) -> Unit
 ) {
-    val totals = store.allWeeklyTotals(state)
     val values = totals.map { if (metric == "meters") it.first else it.second / 60 }
     val top = max(1, values.maxOrNull() ?: 1)
     PlanCard {
@@ -374,15 +336,14 @@ private fun PlanProgressChart(
                 }
             }
         }
-        val completion = store.weekCompletion(state, selectedWeek, store.latestAttempt(state, selectedWeek))
-        Text("${completion.total}/5 rows · ${completion.breakdown}", color = PlanMuted, fontSize = 12.sp)
+        Text(selectedSummary, color = PlanMuted, fontSize = 12.sp)
         val selected = totals[(selectedWeek - 1).coerceIn(0, 23)]
         Text("Week $selectedWeek · ${NumberFormat.getIntegerInstance().format(selected.first)} m · ${selected.second / 60} min", color = PlanMuted, fontSize = 12.sp)
     }
 }
 
 @Composable
-private fun PlanCard(content: @Composable ColumnScope.() -> Unit) {
+internal fun PlanCard(content: @Composable ColumnScope.() -> Unit) {
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
     }
@@ -390,23 +351,103 @@ private fun PlanCard(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun SessionRow(session: PeteSession, done: Boolean, estimate: svenmeier.coxswain.pete.PeteTimeEstimate, onClick: () -> Unit) {
+    val detail = when {
+        estimate.initial -> "Initial estimate · no completed pace yet"
+        estimate.source != null -> "Based on ${estimate.source.programName("your earlier row")}"
+        session.totalRestSeconds > 0 -> "Set rowing time + ${clock(session.totalRestSeconds)} rest"
+        else -> "Set rowing time"
+    }
+    PlanWorkoutRow(session.index + 1, session.name,
+        if (done) "Completed" else if (session.optional) "Optional" else "Required",
+        detail, estimate.minutes, done, onClick)
+}
+
+@Composable
+internal fun TrainingPlanPage(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    BackHandler(onBack = onBack)
+    val headerColor = if (MaterialTheme.colorScheme.surface.luminance() < .4f) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else Color(0xFF0B63F6)
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Row(
+            Modifier.fillMaxWidth().background(headerColor).height(76.dp).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+            }
+            Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
+internal fun PlanPrimaryButton(label: String, onClick: () -> Unit) {
+    Button(onClick = onClick, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp)) {
+        Text(label, fontWeight = FontWeight.Bold)
+    }
+}
+
+internal data class PlanWeekDisplay(val completed: Int, val detail: String)
+
+@Composable
+internal fun PlanWeeksGrid(activeWeek: Int?, rowCount: Int, onWeek: (Int) -> Unit, summary: (Int) -> PlanWeekDisplay) {
+    Text("All weeks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    (1..24).chunked(2).forEach { weeks ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            weeks.forEach { week ->
+                val display = summary(week)
+                Card(
+                    modifier = Modifier.weight(1f).clickable { onWeek(week) },
+                    colors = CardDefaults.cardColors(containerColor = if (activeWeek == week) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Column(Modifier.padding(13.dp)) {
+                        Text("Week $week", fontWeight = FontWeight.Bold)
+                        Text("${display.completed}/$rowCount rows", color = PlanBlue, fontWeight = FontWeight.Bold)
+                        Text(display.detail, color = PlanMuted, fontSize = 12.sp)
+                        LinearProgressIndicator(
+                            progress = { display.completed.toFloat() / rowCount },
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                            color = PlanBlue
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PlanWorkoutRow(
+    number: Int,
+    title: String,
+    subtitle: String,
+    detail: String,
+    minutes: Int,
+    done: Boolean,
+    onClick: (() -> Unit)?
+) {
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    val interaction = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+    Row(Modifier.fillMaxWidth().then(interaction).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (done) Icon(Icons.Default.Check, contentDescription = "Completed", tint = PlanBlue, modifier = Modifier.size(23.dp))
-        else Text("${session.index + 1}", color = PlanMuted, modifier = Modifier.width(23.dp))
+        else Text(number.toString(), color = PlanMuted, modifier = Modifier.width(23.dp))
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
-            Text(session.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (done) "Completed" else if (session.optional) "Optional" else "Required", color = PlanMuted, fontSize = 11.sp)
-            Text(when {
-                estimate.initial -> "Initial estimate · no completed pace yet"
-                estimate.source != null -> "Based on ${estimate.source.programName("your earlier row")}"
-                session.totalRestSeconds > 0 -> "Set rowing time + ${clock(session.totalRestSeconds)} rest"
-                else -> "Set rowing time"
-            }, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text(title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = PlanMuted, fontSize = 11.sp)
+            Text(detail, color = PlanMuted, fontSize = 12.sp)
         }
-        Text("~${estimate.minutes} min", color = PlanBlue, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = PlanMuted, modifier = Modifier.size(18.dp))
+        Text("~$minutes min", color = PlanBlue, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        if (onClick != null) Icon(Icons.Default.ChevronRight, contentDescription = null, tint = PlanMuted, modifier = Modifier.size(18.dp))
     }
 }
 
