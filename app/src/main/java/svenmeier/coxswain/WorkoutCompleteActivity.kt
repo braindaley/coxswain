@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.sp
 import propoid.db.Reference
 import svenmeier.coxswain.compose.CoxswainTheme
 import svenmeier.coxswain.compose.PeteWorkoutProgress
+import svenmeier.coxswain.compose.BrianWorkoutProgress
+import svenmeier.coxswain.plans.BRIAN_ENROLLMENT_PREFIX
 import svenmeier.coxswain.gym.Workout
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -104,7 +106,8 @@ private fun WorkoutCompleteScreen(workout: Workout, snapshots: List<svenmeier.co
             Text(workoutPrimaryValue(workout), fontSize = 56.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(22.dp))
             if (!workout.planEnrollment.get().isNullOrBlank()) {
-                PeteWorkoutProgress(workout)
+                if (workout.planEnrollment.get().startsWith(BRIAN_ENROLLMENT_PREFIX)) BrianWorkoutProgress(workout)
+                else PeteWorkoutProgress(workout)
                 Spacer(Modifier.height(16.dp))
             }
             Text(stringResource(R.string.ui_workout_summary), modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)

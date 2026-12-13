@@ -47,7 +47,10 @@ fun PetePlanScreen(
     initialSessionIndex: Int?,
     onInitialSessionConsumed: () -> Unit,
     onBack: () -> Unit,
-    onStartWorkout: (PeteSession, PeteGoal, PetePlanState) -> Unit
+    onStartWorkout: (PeteSession, PeteGoal, PetePlanState) -> Unit,
+    active: Boolean = true,
+    onEnrollment: ((Boolean) -> Unit)? = null,
+    onStopped: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val resolver = remember(store, gym) { PeteGoalResolver.load(context, store, gym) }
@@ -61,6 +64,9 @@ fun PetePlanScreen(
     var selectedChartWeek by remember { mutableIntStateOf(planState.activeWeek) }
     var confirmStop by remember { mutableStateOf(false) }
 
+    LaunchedEffect(planState.started) {
+        if (planState.started && page == "intro") page = "overview"
+    }
     LaunchedEffect(initialSessionIndex) {
         if (initialSessionIndex != null && planState.started) {
             page = "week"
@@ -107,7 +113,7 @@ fun PetePlanScreen(
                         }
                     }
                     Button(
-                        onClick = { store.enroll(); revision++; page = "overview"; viewWeek = 1 },
+                        onClick = { if (onEnrollment == null) { store.enroll(); revision++; page = "overview"; viewWeek = 1 } else onEnrollment(false) },
                         modifier = Modifier.fillMaxWidth().height(54.dp),
                         shape = RoundedCornerShape(27.dp)
                     ) { Text("Start week 1", fontWeight = FontWeight.Bold) }
@@ -120,13 +126,17 @@ fun PetePlanScreen(
                         "Week ${planState.activeWeek} · ${planDateRange(planState)}",
                         color = PlanBlue, fontWeight = FontWeight.Bold
                     )
-                    if (planState.pendingRollover) RolloverCard(planState, store.requiredComplete(planState), onDecision = {
+                    if (active && planState.pendingRollover) RolloverCard(planState, store.requiredComplete(planState), onDecision = {
                         store.resolveRollover(it); revision++; viewWeek = store.state().activeWeek
                     })
                     if (planState.finished) PlanCard { Text("24-week plan finished", fontWeight = FontWeight.Bold) }
                     if (planState.started) PlanProgressChart(store, planState, chartMetric, selectedChartWeek,
                         onMetric = { chartMetric = it }, onWeek = { selectedChartWeek = it })
-                    if (planState.started) {
+                    if (planState.started && !active && onEnrollment != null) {
+                        if (!planState.finished) Button(onClick = { onEnrollment(false) }) { Text("Resume Pete’s Plan") }
+                        OutlinedButton(onClick = { onEnrollment(true) }) { Text("Start over") }
+                    }
+                    if (planState.started && active) {
                         TextButton(
                             onClick = { confirmStop = true },
                             modifier = Modifier.fillMaxWidth()
@@ -160,7 +170,7 @@ fun PetePlanScreen(
                     }
                 }
                 else -> {
-                    val active = viewWeek == planState.activeWeek && !planState.finished
+                    val active = active && viewWeek == planState.activeWeek && !planState.finished
                     val displayAttempt = store.latestAttempt(planState, viewWeek)
                     val required = store.requiredComplete(planState, viewWeek, displayAttempt)
                     Text("Five rows. Your order.", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
@@ -198,6 +208,7 @@ fun PetePlanScreen(
             confirmButton = {
                 TextButton(onClick = {
                     store.stop()
+                    onStopped()
                     confirmStop = false
                     revision++
                     page = "intro"
@@ -211,7 +222,7 @@ fun PetePlanScreen(
     brief?.let { session ->
         val current = store.state()
         val done = store.completedWorkout(current, session.week, current.activeAttempt, session.index) != null
-        val canStart = session.week == current.activeWeek && !current.pendingRollover && !current.finished && !done
+        val canStart = active && session.week == current.activeWeek && !current.pendingRollover && !current.finished && !done
         val goal = resolver.resolve(session, current)
         val requiredToday = if (session.required) (0..2).any { index ->
             store.completedWorkout(current, current.activeWeek, current.activeAttempt, index)?.let { workout ->

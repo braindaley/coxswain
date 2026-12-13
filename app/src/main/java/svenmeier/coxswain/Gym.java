@@ -583,12 +583,14 @@ public class Gym {
         prepareSession(SessionType.FREE);
     }
 
-    /** Launch a transient, frozen Pete's Plan workout without adding it to My Programs. */
+    /** Launch a transient, frozen training-plan workout without adding it to My Programs. */
     public void startPlanSession(Program definition, String enrollment, int week, int attempt,
                                  int session, String goalKind, int goalValue, long sourceStart,
                                  Workout reference) {
-        if (definition == null || enrollment == null || week < 1 || attempt < 1 || session < 0 || session > 4) {
-            throw new IllegalArgumentException("Invalid Pete's Plan session");
+        boolean brian = enrollment != null && enrollment.startsWith("brian:");
+        if (definition == null || enrollment == null || week < 1 || week > 24 || attempt < 1
+                || session < 0 || session >= (brian ? 7 : 5)) {
+            throw new IllegalArgumentException("Invalid training plan session");
         }
         if ("ROW_AGAINST".equals(goalKind) && reference != null) race(definition, reference);
         else select(definition);
@@ -606,6 +608,8 @@ public class Gym {
     }
 
     public boolean isPlanSession() { return planEnrollment != null; }
+
+    public boolean isBrianPlanSession() { return isPlanSession() && planEnrollment.startsWith("brian:"); }
 
     public String getPlanGoalKind() { return planGoalKind; }
     public int getPlanGoalValue() { return planGoalValue; }

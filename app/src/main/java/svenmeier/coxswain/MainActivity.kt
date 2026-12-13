@@ -14,6 +14,8 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import svenmeier.coxswain.plans.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -99,10 +101,54 @@ class MainActivity : ComponentActivity() {
 fun MainContainer(gym: Gym, activity: MainActivity) {
     val peteStore = remember(gym) { PetePlanStore(activity, gym) }
     var currentTab by remember { mutableIntStateOf(0) }
-    var showPetePlan by remember { mutableStateOf(false) }
-    var initialPeteSession by remember { mutableStateOf<Int?>(null) }
+    val brianStore = remember(gym) { BrianPlanStore(activity, gym) }
+    var planPage by rememberSaveable { mutableStateOf<String?>(null) }
+    var initialPlanSlot by rememberSaveable { mutableStateOf<Int?>(null) }
+    var switchTo by rememberSaveable { mutableStateOf<String?>(null) }
+    var restartPlan by rememberSaveable { mutableStateOf(false) }
     var connectRequest by remember { mutableIntStateOf(0) }
     var refreshKey by remember { mutableIntStateOf(0) }
+    @Suppress("UNUSED_VARIABLE") val planRefresh = refreshKey
+    val peteState = peteStore.state()
+    val brianState = brianStore.state(active = brianStore.selection == "brian")
+    val activePlan = when {
+        brianStore.selection == "brian" && brianState?.finished == false -> "brian"
+        brianStore.selection != "brian" && peteState.started && !peteState.finished -> "pete"
+        else -> null
+    }
+    fun activatePlan(plan: String, restart: Boolean) {
+        if (gym.hasActiveSession()) {
+            Toast.makeText(activity, "End your current row before switching plans.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (plan == "brian") {
+            if (restart || brianState == null) brianStore.enroll() else brianStore.resume()
+        } else {
+            if (restart) peteStore.stop()
+            if (restart || !peteState.started) peteStore.enroll()
+            else if (activePlan != "pete") peteStore.resumeCalendar()
+        }
+        brianStore.selection = plan
+        refreshKey++
+    }
+    fun requestPlan(plan: String, restart: Boolean) {
+        if (restart || activePlan != null && activePlan != plan) {
+            restartPlan = restart
+            switchTo = plan
+        } else activatePlan(plan, false)
+    }
+    switchTo?.let { plan ->
+        AlertDialog(
+            onDismissRequest = { switchTo = null },
+            title = { Text(if (restartPlan) "Start a new enrollment?" else "Switch active plan?") },
+            text = { Text(if (restartPlan) "Previous workouts stay in History. The new enrollment starts at week 1."
+                else "Progress in your current plan is saved. You can resume it from Plans.") },
+            confirmButton = { TextButton(onClick = { activatePlan(plan, restartPlan); switchTo = null }) {
+                Text(if (restartPlan) "Start over" else "Switch plan")
+            } },
+            dismissButton = { TextButton(onClick = { switchTo = null }) { Text("Cancel") } }
+        )
+    }
     val backupSaved = stringResource(R.string.ui_backup_saved)
     val backupFailed = stringResource(R.string.ui_backup_failed)
     val backupRestored = stringResource(R.string.ui_backup_restored)
@@ -171,8 +217,8 @@ fun MainContainer(gym: Gym, activity: MainActivity) {
                             selected = isSelected,
                             onClick = {
                                 currentTab = index
-                                showPetePlan = false
-                                initialPeteSession = null
+                                planPage = null
+                                initialPlanSlot = null
                                 if (index != 3) connectRequest = 0
                             },
                             icon = {
@@ -212,90 +258,141 @@ fun MainContainer(gym: Gym, activity: MainActivity) {
             modifier = Modifier.padding(innerPadding),
             color = MaterialTheme.colorScheme.background
         ) {
-            if (showPetePlan) {
-                PetePlanScreen(
-                    gym = gym,
-                    store = peteStore,
-                    refreshKey = refreshKey,
-                    initialSessionIndex = initialPeteSession,
-                    onInitialSessionConsumed = { initialPeteSession = null },
-                    onBack = { showPetePlan = false },
-                    onStartWorkout = { session, goal, state ->
-                        val program = session.program(goal)
-                        gym.startPlanSession(
-                            program, state.enrollmentId, state.activeWeek, state.activeAttempt,
-                            session.index, goal.kind, goal.value,
-                            goal.sourceWorkout?.start?.get() ?: 0L,
-                            (goal as? PeteGoal.RowAgainst)?.source
-                        )
-                        WorkoutActivity.start(activity)
-                    }
-                )
-            } else when (currentTab) {
-                0 -> HomeScreen(
-                    gym = gym,
-                    refreshKey = refreshKey,
-                    peteStore = peteStore,
-                    onOpenPetePlan = { showPetePlan = true },
-                    onPeteSession = { index -> initialPeteSession = index; showPetePlan = true },
-                    onFreeRow = {
-                        gym.startFreeRow()
-                        WorkoutActivity.start(activity)
-                    },
-                    onQuickStart = { WorkoutSetupActivity.start(activity, it) },
-                    onConnectRower = { connectRequest++; currentTab = 3 },
-                    onSettings = { activity.startActivity(SettingsActivity.createIntent(activity)) },
-                    onWorkoutDetails = { WorkoutDetailsActivity.start(activity, it) },
-                    onRowAgain = { workout ->
-                        val definition = WorkoutDefinition.thaw(workout.programDefinition.get())
-                        if (definition == null) {
-                            gym.startFreeRow()
-                        } else {
-                            gym.startPreferredProgram(definition)
+            when (planPage) {
+                "hub" -> PlansScreen(activePlan, { planPage = null }, { planPage = "pete" }, { planPage = "brian" })
+                "brian" -> BrianPlanScreen(
+                    store = brianStore, active = activePlan == "brian", refreshKey = refreshKey,
+                    initialSlot = initialPlanSlot, onSlotConsumed = { initialPlanSlot = null },
+                    onBack = { planPage = "hub" }, onEnroll = { requestPlan("brian", it) },
+                    onStart = { session, state, split ->
+                        if (activePlan == "brian" && !gym.hasActiveSession()) {
+                            gym.startPlanSession(session.program(split), state.enrollment, state.week, state.attempt,
+                                session.slot, if (split > 0) "SPEED_PHASE" else "NONE", split, 0, null)
+                            WorkoutActivity.start(activity)
                         }
-                        WorkoutActivity.start(activity)
                     }
                 )
-                1 -> ProgramsScreen(
-                    gym = gym,
-                    refreshKey = refreshKey,
-                    onCreateProgram = {
-                        activity.startActivity(ProgramActivity.createIntent(activity, null))
-                    },
-                    onEditProgram = { program ->
-                        activity.startActivity(ProgramActivity.createReadOnlyIntent(activity, program))
-                    },
-                    onStartProgram = { program ->
-                        gym.startPreferredProgram(program)
-                        WorkoutActivity.start(activity)
-                    },
-                    onDuplicateProgram = { program ->
-                        gym.duplicateProgram(program, programCopy.format(program.name.get()))
-                    },
-                    onDeleteProgram = { program ->
-                        gym.delete(program)
-                    },
-                    onSaveLibraryProgram = { program ->
-                        gym.duplicateProgram(program, program.name.get())
-                    }
-                )
-                2 -> WorkoutsScreen(
-                    gym = gym,
-                    refreshKey = refreshKey,
-                    onWorkoutClick = { WorkoutDetailsActivity.start(activity, it) }
-                )
-                3 -> MoreScreen(
-                    gym = gym,
-                    connectRequestKey = connectRequest,
-                    onConnect = { GymService.start(activity, GymService.CONNECTOR_BLUETOOTH) },
-                    onDisconnect = { GymService.start(activity, GymService.CONNECTOR_NONE) },
-                    onSettings = { activity.startActivity(SettingsActivity.createIntent(activity)) },
-                    onHealthSettings = { HealthConnectManageActivity.start(activity) },
-                    onEnableAutomaticHealthExport = { HealthConnectExport.enableAutomatic(activity) },
-                    onSyncHealthHistory = { HealthConnectExport.syncHistory(activity) },
-                    onBackup = { createBackup.launch("coxswain-backup.json") },
-                    onRestore = { restoreBackup.launch(arrayOf("application/json", "application/octet-stream")) }
-                )
+                "pete" -> {
+                    PetePlanScreen(
+                        gym = gym,
+                        store = peteStore,
+                        refreshKey = refreshKey,
+                        initialSessionIndex = initialPlanSlot,
+                        onInitialSessionConsumed = { initialPlanSlot = null },
+                        onBack = { planPage = "hub" },
+                        onStartWorkout = { session, goal, state ->
+                            if (activePlan != "pete") return@PetePlanScreen
+                            val program = session.program(goal)
+                            gym.startPlanSession(
+                                program, state.enrollmentId, state.activeWeek, state.activeAttempt,
+                                session.index, goal.kind, goal.value,
+                                goal.sourceWorkout?.start?.get() ?: 0L,
+                                (goal as? PeteGoal.RowAgainst)?.source
+                            )
+                            WorkoutActivity.start(activity)
+                        },
+                        active = activePlan == "pete",
+                        onEnrollment = { requestPlan("pete", it) },
+                        onStopped = { refreshKey++ }
+                    )
+                }
+                else -> when (currentTab) {
+                    0 -> HomeScreen(
+                        gym = gym,
+                        refreshKey = refreshKey,
+                        hasActivePlan = activePlan != null,
+                        plans = {
+                            val today = java.time.LocalDate.now()
+                            val nextBrian = brianState?.takeIf { activePlan == "brian" && !it.pending && !it.finished && !today.isBefore(it.start) }?.let { state ->
+                                val rows = brianStore.rowsFor(state, state.week, brianStore.workouts(state.enrollment))
+                                brianStore.catalog[state.week].filter { it.slot !in state.skipped && rows[it.slot]?.status?.get() != svenmeier.coxswain.gym.WorkoutStatus.COMPLETED }
+                                    .sortedBy { state.date(it.slot) }
+                                    .let { open -> open.firstOrNull { state.date(it.slot) == today }
+                                        ?: open.firstOrNull { state.date(it.slot).isAfter(today) } ?: open.firstOrNull() }
+                            }
+                            val nextPete = if (activePlan == "pete" && !peteState.pendingRollover) {
+                                peteStore.catalog.weeks[peteState.activeWeek - 1].firstOrNull {
+                                    peteStore.completedWorkout(peteState, peteState.activeWeek, peteState.activeAttempt, it.index) == null
+                                }
+                            } else null
+                            PlansHomeCard(
+                                active = when (activePlan) { "pete" -> "Pete’s Plan"; "brian" -> BRIAN_NAME; else -> null },
+                                detail = when (activePlan) {
+                                    "pete" -> "Week ${peteState.activeWeek}"
+                                    "brian" -> "Week ${brianState?.week}"
+                                    else -> null
+                                },
+                                next = when {
+                                    activePlan == "pete" && peteState.pendingRollover -> "Review week"
+                                    activePlan == "brian" && brianState?.pending == true -> "Review week"
+                                    nextBrian != null -> nextBrian.title
+                                    nextPete != null -> nextPete.name
+                                    activePlan != null -> "View plan"
+                                    else -> null
+                                },
+                                onOpen = { planPage = "hub" },
+                                onNext = { initialPlanSlot = nextBrian?.slot ?: nextPete?.index; planPage = activePlan }
+                            )
+                        },
+                        onFreeRow = {
+                            gym.startFreeRow()
+                            WorkoutActivity.start(activity)
+                        },
+                        onQuickStart = { WorkoutSetupActivity.start(activity, it) },
+                        onConnectRower = { connectRequest++; currentTab = 3 },
+                        onSettings = { activity.startActivity(SettingsActivity.createIntent(activity)) },
+                        onWorkoutDetails = { WorkoutDetailsActivity.start(activity, it) },
+                        onRowAgain = { workout ->
+                            val definition = WorkoutDefinition.thaw(workout.programDefinition.get())
+                            if (definition == null) {
+                                gym.startFreeRow()
+                            } else {
+                                gym.startPreferredProgram(definition)
+                            }
+                            WorkoutActivity.start(activity)
+                        }
+                    )
+                    1 -> ProgramsScreen(
+                        gym = gym,
+                        refreshKey = refreshKey,
+                        onCreateProgram = {
+                            activity.startActivity(ProgramActivity.createIntent(activity, null))
+                        },
+                        onEditProgram = { program ->
+                            activity.startActivity(ProgramActivity.createReadOnlyIntent(activity, program))
+                        },
+                        onStartProgram = { program ->
+                            gym.startPreferredProgram(program)
+                            WorkoutActivity.start(activity)
+                        },
+                        onDuplicateProgram = { program ->
+                            gym.duplicateProgram(program, programCopy.format(program.name.get()))
+                        },
+                        onDeleteProgram = { program ->
+                            gym.delete(program)
+                        },
+                        onSaveLibraryProgram = { program ->
+                            gym.duplicateProgram(program, program.name.get())
+                        }
+                    )
+                    2 -> WorkoutsScreen(
+                        gym = gym,
+                        refreshKey = refreshKey,
+                        onWorkoutClick = { WorkoutDetailsActivity.start(activity, it) }
+                    )
+                    3 -> MoreScreen(
+                        gym = gym,
+                        connectRequestKey = connectRequest,
+                        onConnect = { GymService.start(activity, GymService.CONNECTOR_BLUETOOTH) },
+                        onDisconnect = { GymService.start(activity, GymService.CONNECTOR_NONE) },
+                        onSettings = { activity.startActivity(SettingsActivity.createIntent(activity)) },
+                        onHealthSettings = { HealthConnectManageActivity.start(activity) },
+                        onEnableAutomaticHealthExport = { HealthConnectExport.enableAutomatic(activity) },
+                        onSyncHealthHistory = { HealthConnectExport.syncHistory(activity) },
+                        onBackup = { createBackup.launch("coxswain-backup.json") },
+                        onRestore = { restoreBackup.launch(arrayOf("application/json", "application/octet-stream")) }
+                    )
+                }
             }
         }
     }

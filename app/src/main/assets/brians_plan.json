@@ -1,0 +1,221 @@
+{
+  "version": 1,
+  "weeks": [
+    {
+      "week": 1,
+      "saturdayMeters": 5000,
+      "evaluation": false,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 0,
+      "thursdayMinutes": 30
+    },
+    {
+      "week": 2,
+      "saturdayMeters": 5000,
+      "evaluation": true,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 0,
+      "thursdayMinutes": 30
+    },
+    {
+      "week": 3,
+      "saturdayMeters": 5000,
+      "evaluation": false,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 2,
+      "thursdayMinutes": 30
+    },
+    {
+      "week": 4,
+      "saturdayMeters": 4000,
+      "evaluation": true,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 0,
+      "thursdayMinutes": 20
+    },
+    {
+      "week": 5,
+      "saturdayMeters": 5250,
+      "evaluation": false,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 2,
+      "thursdayMinutes": 30
+    },
+    {
+      "week": 6,
+      "saturdayMeters": 5250,
+      "evaluation": true,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 2,
+      "thursdayMinutes": 30
+    },
+    {
+      "week": 7,
+      "saturdayMeters": 5250,
+      "evaluation": false,
+      "speedReps": 3,
+      "easierSpeed": false,
+      "aerobicReps": 0,
+      "thursdayMinutes": 20
+    },
+    {
+      "week": 8,
+      "saturdayMeters": 4000,
+      "evaluation": true,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 0,
+      "thursdayMinutes": 20
+    },
+    {
+      "week": 9,
+      "saturdayMeters": 5500,
+      "evaluation": false,
+      "speedReps": 3,
+      "easierSpeed": true,
+      "aerobicReps": 0,
+      "thursdayMinutes": 20
+    },
+    {
+      "week": 10,
+      "saturdayMeters": 5500,
+      "evaluation": true,
+      "speedReps": 4,
+      "easierSpeed": false,
+      "aerobicReps": 0,
+      "thursdayMinutes": 20
+    },
+    {
+      "week": 11,
+      "saturdayMeters": 5750,
+      "evaluation": false,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 2,
+      "thursdayMinutes": 30
+    },
+    {
+      "week": 12,
+      "saturdayMeters": 4000,
+      "evaluation": true,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 0,
+      "thursdayMinutes": 20
+    },
+    {
+      "week": 13,
+      "saturdayMeters": 6000,
+      "evaluation": false,
+      "speedReps": 4,
+      "easierSpeed": true,
+      "aerobicReps": 0,
+      "thursdayMinutes": 20
+    },
+    {
+      "week": 14,
+      "saturdayMeters": 6000,
+      "evaluation": true,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 3,
+      "thursdayMinutes": 30
+    },
+    {
+      "week": 15,
+      "saturdayMeters": 6250,
+      "evaluation": false,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 3,
+      "thursdayMinutes": 30
+    },
+    {
+      "week": 16,
+      "saturdayMeters": 4000,
+      "evaluation": true,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 0,
+      "thursdayMinutes": 20
+    },
+    {
+      "week": 17,
+      "saturdayMeters": 6500,
+      "evaluation": false,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 3,
+      "thursdayMinutes": 30
+    },
+    {
+      "week": 18,
+      "saturdayMeters": 6500,
+      "evaluation": true,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 4,
+      "thursdayMinutes": 40
+    },
+    {
+      "week": 19,
+      "saturdayMeters": 6750,
+      "evaluation": false,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 3,
+      "thursdayMinutes": 35
+    },
+    {
+      "week": 20,
+      "saturdayMeters": 4000,
+      "evaluation": true,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 0,
+      "thursdayMinutes": 20
+    },
+    {
+      "week": 21,
+      "saturdayMeters": 7000,
+      "evaluation": false,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 3,
+      "thursdayMinutes": 35
+    },
+    {
+      "week": 22,
+      "saturdayMeters": 7000,
+      "evaluation": true,
+      "speedReps": 5,
+      "easierSpeed": false,
+      "aerobicReps": 0,
+      "thursdayMinutes": 25
+    },
+    {
+      "week": 23,
+      "saturdayMeters": 7000,
+      "evaluation": false,
+      "speedReps": 5,
+      "easierSpeed": false,
+      "aerobicReps": 0,
+      "thursdayMinutes": 25
+    },
+    {
+      "week": 24,
+      "saturdayMeters": 4000,
+      "evaluation": true,
+      "speedReps": 0,
+      "easierSpeed": false,
+      "aerobicReps": 0,
+      "thursdayMinutes": 20
+    }
+  ]
+}

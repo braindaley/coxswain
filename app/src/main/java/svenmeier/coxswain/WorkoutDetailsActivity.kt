@@ -3,6 +3,8 @@ package svenmeier.coxswain
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import svenmeier.coxswain.compose.BrianWorkoutProgress
+import svenmeier.coxswain.plans.BRIAN_ENROLLMENT_PREFIX
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -73,6 +75,7 @@ private fun WorkoutDetailsScreen(workout: Workout, snapshots: List<svenmeier.cox
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(workoutPrimaryValue(workout), style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold)
+            if (workout.planEnrollment.get()?.startsWith(BRIAN_ENROLLMENT_PREFIX) == true) BrianWorkoutProgress(workout)
             Text(stringResource(R.string.ui_workout_summary), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             WorkoutResults(workout, snapshots)
             RaceResultSummary(workout)

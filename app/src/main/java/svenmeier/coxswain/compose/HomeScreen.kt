@@ -40,7 +40,6 @@ import svenmeier.coxswain.historyMeters
 import svenmeier.coxswain.historySeconds
 import java.time.Instant
 import java.time.ZoneId
-import svenmeier.coxswain.pete.PetePlanStore
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -65,9 +64,8 @@ fun HomeScreen(
     onSettings: () -> Unit,
     onWorkoutDetails: (Workout) -> Unit = {},
     onRowAgain: (Workout) -> Unit = {},
-    peteStore: PetePlanStore? = null,
-    onOpenPetePlan: () -> Unit = {},
-    onPeteSession: (Int) -> Unit = {}
+    hasActivePlan: Boolean = false,
+    plans: (@Composable () -> Unit)? = null
 ) {
     var connectionUpdate by remember { mutableIntStateOf(0) }
     DisposableEffect(gym) {
@@ -86,16 +84,12 @@ fun HomeScreen(
                 .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (peteStore?.state()?.started == true) {
-                PetePlanHomeCard(peteStore, onOpenPetePlan, onPeteSession)
-            }
+            if (hasActivePlan) plans?.invoke()
             gym?.getAllWorkouts()?.list()?.let(::lastStandaloneWorkout)?.let { last ->
                 LastWorkoutCard(last, { onWorkoutDetails(last) }, { onRowAgain(last) })
             }
             gym?.let { HomeProgress(it) { onQuickStart("Duration") } }
-            if (peteStore?.state()?.started == false) {
-                PetePlanHomeCard(peteStore, onOpenPetePlan, onPeteSession)
-            }
+            if (!hasActivePlan) plans?.invoke()
         }
     }
 }

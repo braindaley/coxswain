@@ -99,6 +99,7 @@ fun LiveRowScreen(
     } else null
     val sessionTitle = when {
         rest != null -> "REST INTERVAL"
+        gym.isBrianPlanSession -> "BRIAN’S PLAN"
         gym.isPlanSession -> "PETE'S PLAN"
         gym.pace != null -> "RACE YOUR BEST"
         gym.program != null -> gym.program.name.get()?.uppercase() ?: "WORKOUT"
@@ -624,14 +625,14 @@ internal fun LiveRowStatus(
     val goal = if (rest == null && binding != null) goalDisplay(binding, active, measurement, gym.hasPlanRateCap(), exactSplit) else null
     val feedback = if (goal != null && binding != null && active != null)
         liveTargetFeedback(binding, active, measurement, goal, gym.hasPlanRateCap()) else null
-    val coaching = if (gym.isPlanSession) peteLiveInstruction(
+    val coaching = if (gym.isPlanSession && (!gym.isBrianPlanSession || liveGoalKind != null)) peteLiveInstruction(
         gym.planGoalKind, gym.planGoalValue, active?.speed?.get() ?: 0, rest != null,
         WorkoutDefinition.ranksByDistance(gym.program)
     ) else null
     val instruction = coaching ?: goal?.let {
         "Target ${it.target}${if(binding == ValueBinding.STROKE_RATE && !it.target.endsWith("SPM")) " SPM" else ""}"
     }
-    val planTracking = if (gym.isPlanSession)
+    val planTracking = if (gym.isPlanSession && (!gym.isBrianPlanSession || liveGoalKind != null))
         peteTrackingMessage(gym.planGoalKind, active?.speed?.get() ?: 0, feedback) else null
     val targetFocus = rest == null && race == null && feedback != null && binding !in metrics
     val primary = when {

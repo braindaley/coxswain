@@ -34,7 +34,8 @@ class PetePlanStore(context: Context, private val gym: Gym) {
 
     fun state(today: LocalDate = LocalDate.now(ZoneId.systemDefault())): PetePlanState {
         var value = read()
-        if (!value.started || value.pendingRollover || value.finished) return value
+        if (preferences.getString("training_plan_selection", null) == "brian" ||
+            !value.started || value.pendingRollover || value.finished) return value
         while (value.weekEnd != null && today.isAfter(value.weekEnd)) {
             if (requiredComplete(value) < 3) {
                 value = value.copy(pendingRollover = true)
@@ -60,6 +61,12 @@ class PetePlanStore(context: Context, private val gym: Gym) {
         )
         save(value)
         return value
+    }
+
+    fun resumeCalendar(today: LocalDate = LocalDate.now(ZoneId.systemDefault())) {
+        val value = read()
+        if (value.started && !value.finished && value.weekEnd?.let(today::isAfter) == true)
+            save(value.copy(weekStart = calendarWeekStart(today)))
     }
 
     /** Stop the current enrollment. Completed rows remain ordinary History entries. */
