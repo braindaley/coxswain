@@ -64,8 +64,6 @@ internal fun BrianPlanScreen(
     var chartWeek by rememberSaveable { mutableIntStateOf(0) }
     var fromHome by rememberSaveable { mutableStateOf(false) }
     var picked by rememberSaveable { mutableIntStateOf(-1) }
-    var moving by rememberSaveable { mutableStateOf(false) }
-    var problem by rememberSaveable { mutableStateOf("") }
     val displayWeek = viewedWeek.takeIf { it > 0 } ?: state?.week ?: 1
     val rows = state?.let { store.rowsFor(it, displayWeek, records) }.orEmpty()
     val today = LocalDate.now()
@@ -80,7 +78,7 @@ internal fun BrianPlanScreen(
     }
     fun back() {
         when {
-            picked >= 0 -> { picked = -1; moving = false; problem = "" }
+            picked >= 0 -> picked = -1
             viewedWeek != 0 -> viewedWeek = 0
             else -> onBack()
         }
@@ -217,8 +215,6 @@ internal fun BrianPlanScreen(
         val faster = remember(session, records) { store.speedSuggestion(session, records) }
         fun dismiss() {
             picked = -1
-            moving = false
-            problem = ""
             if (fromHome) onReturnHome()
         }
         fun start(accept: Boolean) {
@@ -233,16 +229,13 @@ internal fun BrianPlanScreen(
                 onStart(session, state, pace)
             }
         }
-        androidx.compose.ui.window.Dialog(onDismissRequest = ::dismiss,
-            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column(Modifier.safeDrawingPadding().padding(20.dp)) {
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Text("Brian’s Plan · Week $displayWeek", Modifier.weight(1f), color = PlanBlue, fontWeight = FontWeight.Bold)
-                        TextButton(onClick = ::dismiss) { Text("Close") }
-                    }
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(session.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        androidx.compose.ui.window.Dialog(onDismissRequest = ::dismiss) {
+            Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 6.dp) {
+                Column(Modifier.fillMaxWidth().heightIn(max = 580.dp).padding(horizontal = 20.dp, vertical = 12.dp)) {
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Brian’s Plan · Week $displayWeek", color = PlanBlue, fontWeight = FontWeight.Bold)
+                        Text(session.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         val target = evaluation?.target ?: reference.takeUnless { session.easier }
                         Text("About ${session.estimate(target ?: 150)} min total · " + when {
                             completed -> "Completed"
@@ -250,14 +243,13 @@ internal fun BrianPlanScreen(
                             rows[picked] != null -> "Retry shortened row"
                             else -> "Suggested ${state.date(picked).planDay()}"
                         }, color = PlanMuted)
-                        PlanCard {
-                            Text("How to row", fontWeight = FontWeight.Bold)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(session.advice)
                             if (target != null) Text("Hold ${splitLabel(target)} during work only", color = PlanBlue, fontWeight = FontWeight.Bold)
                             else if (session.kind == BrianWorkout.EVALUATION) Text("Choose a comfortable pace. This 2K sets your baseline.")
                             else if (session.reps > 0 && !session.easier) Text("Choose a repeatable pace. Your completed reps set a reference.")
                         }
-                        PlanCard {
+                        Column {
                             Text("Workout steps", fontWeight = FontWeight.Bold)
                             session.steps().forEach { (name, value) ->
                                 HorizontalDivider()
@@ -275,25 +267,18 @@ internal fun BrianPlanScreen(
                         if ((faster != null || evaluation?.suggestion != null) && canStart) {
                             TextButton(onClick = { start(true) }) { Text("Start with a 1 sec faster split") }
                         }
-                        if (current && !completed && picked !in state.skipped) {
-                            TextButton(onClick = { moving = !moving; problem = "" }) { Text("Move row") }
-                            if (moving) {
-                                Text("Swap with a scheduled day this week.")
-                                state.days.indices.filter { it != picked && rows[it] == null && !state.date(it).isBefore(today) }
-                                    .sortedBy { state.date(it) }.forEach { other ->
-                                        TextButton(onClick = {
-                                            if (store.move(state, picked, other, rows, today)) { revision++; dismiss() }
-                                            else problem = "Keep at least one day between intervals and the long row."
-                                        }) { Text(state.date(other).planDay()) }
-                                    }
-                                if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error)
-                            }
-                            TextButton(onClick = { store.skip(state, picked); revision++; dismiss() }) { Text("Skip row") }
-                        }
                         if (current && today.isBefore(state.start)) Text("Week begins ${state.start.planDay()}.")
                     }
-                    if (canStart) Button(onClick = { start(false) }, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
-                        Text(if (picked in state.skipped) "Start skipped row" else "Start row")
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        TextButton(onClick = ::dismiss) { Text("Close") }
+                        if (canStart) {
+                            Spacer(Modifier.width(12.dp))
+                            Button(onClick = { start(false) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                                Text("Start row")
+                            }
+                        }
                     }
                 }
             }
