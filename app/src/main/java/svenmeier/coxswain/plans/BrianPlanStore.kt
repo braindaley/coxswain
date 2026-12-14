@@ -55,11 +55,11 @@ internal class BrianPlanStore(context: Context, private val gym: Gym) {
         val value = read() ?: return null
         if (!active || value.pending || value.finished || !today.isAfter(value.end)) return value
         val rows = workouts(value.enrollment).filter { it.planWeek.get() == value.week && it.planAttempt.get() == value.attempt }
-        val reviewed = rows.any { it.status.get() == WorkoutStatus.COMPLETED }
+        val complete = rows.filter { it.status.get() == WorkoutStatus.COMPLETED }
+            .map { it.planSession.get() }.containsAll((0..6).toList())
         val next = when {
-            !reviewed -> value.copy(pending = true)
+            !complete -> value.copy(pending = true)
             value.week == 24 -> value.copy(finished = true)
-            catalog.increasesAfter(value.week).isNotEmpty() -> value.copy(pending = true)
             else -> nextWeek(value, today)
         }
         save(next)
@@ -92,6 +92,10 @@ internal class BrianPlanStore(context: Context, private val gym: Gym) {
             slot?.let { it to (rows.firstOrNull { row -> row.status.get() == WorkoutStatus.COMPLETED } ?: rows.last()) }
         }.toMap()
     }
+
+    fun canChoose(state: BrianState, slot: Int, rows: Map<Int, Workout>, today: LocalDate): Boolean =
+        slot in 0..6 && !state.pending && !state.finished && today in state.start..state.end &&
+            rows[slot]?.status?.get() != WorkoutStatus.COMPLETED
 
     fun skip(state: BrianState, slot: Int) {
         if (!state.finished && !state.pending) save(state.copy(skipped = state.skipped + slot))

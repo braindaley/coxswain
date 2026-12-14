@@ -32,14 +32,33 @@ internal data class BrianSession(
         BrianWorkout.ENDURANCE -> "${"%,d".format(meters)} m steady"
     }
     val advice get() = when (kind) {
-        BrianWorkout.EASY -> "Keep it relaxed throughout."
-        BrianWorkout.STEADY, BrianWorkout.ENDURANCE -> "Row at a conversational effort. You can finish early if you run out of time."
-        BrianWorkout.EVALUATION -> "Warm up for 8 minutes, row 2,000 m at a comfortable and even pace, then cool down for 5 minutes."
-        BrianWorkout.SPEED -> if (easier) "Saturday gets longer this week. Keep all reps controlled and easier than your last regular speed session."
-            else "Row fast and even, with 90 seconds easy between reps. Finish feeling like you could do another."
-        BrianWorkout.AEROBIC -> if (easier) "Saturday gets longer this week. Keep each rep at the easier end of your usual effort."
-            else "Row strong, even four-minute reps with three minutes easy between them."
+        BrianWorkout.EASY -> if (day == DayOfWeek.SUNDAY) "Recovery day. Take light strokes and finish feeling refreshed. No pace target."
+            else "Build consistency. Start slowly and keep your breathing comfortable throughout."
+        BrianWorkout.STEADY -> "Build endurance at a conversational effort. Keep an even rhythm and ease off if holding the pace gets hard."
+        BrianWorkout.ENDURANCE -> "Build distance at a comfortable effort. Let your pace slow if needed. Finishing the distance is the goal."
+        BrianWorkout.EVALUATION -> "Check how the same pace feels over time. Settle into an even split and avoid a finishing sprint. Rate the 2K afterward."
+        BrianWorkout.SPEED -> if (easier) "Keep these reps easier than your regular 500s. Save your energy for the longer row this week."
+            else "Row fast but leave enough for one more rep. Aim to keep your fastest and slowest splits within five seconds."
+        BrianWorkout.AEROBIC -> if (easier) "Use a comfortable, controlled effort for every rep. Save energy for this week’s longer row."
+            else "Build sustained power. Start at a strong pace you can repeat and hold it through the final four minutes."
     }
+
+    fun steps(): List<Pair<String, String>> {
+        val segments = program().getSegments()
+        fun clock(seconds: Int) = if (seconds % 60 == 0) "${seconds / 60} min" else "$seconds sec"
+        if (segments.size == 1) return listOf(title to "Continuous")
+        val recovery = segments.firstOrNull { it.difficulty.get() == Difficulty.REST }
+        return buildList {
+            add("Warm up gently" to clock(segments.first().duration.get()))
+            if (recovery == null) add("Row evenly" to "%,d m".format(segments[1].distance.get()))
+            else {
+                add("Work" to title.substringBefore(" ·"))
+                add("Easy between reps" to clock(recovery.duration.get()))
+            }
+            add("Cool down" to clock(segments.last().duration.get()))
+        }
+    }
+
     fun estimate(split: Int = 150): Int = when (kind) {
         BrianWorkout.EVALUATION -> (13 + split * 4 / 60.0).roundToInt()
         BrianWorkout.SPEED -> (12 + (reps * split + (reps - 1) * 90) / 60.0).roundToInt()
@@ -88,27 +107,6 @@ internal data class BrianSession(
 
 internal class BrianPlanCatalog private constructor(val weeks: List<List<BrianSession>>) {
     operator fun get(week: Int) = weeks[week - 1]
-    fun keyRows(week: Int) = get(week).filter {
-        it.day in listOf(DayOfWeek.TUESDAY, DayOfWeek.SATURDAY) ||
-            it.kind in listOf(BrianWorkout.SPEED, BrianWorkout.AEROBIC)
-    }
-    fun increasesAfter(week: Int): List<String> {
-        val next = get(week + 1)
-        if (week % 4 == 3) return emptyList()
-        val lastRegular = get(if (week % 4 == 0) week - 1 else week)
-        val earlier = weeks.take(week).flatten()
-        return buildList {
-            if (next[5].meters > lastRegular[5].meters) add("Saturday increases to ${next[5].title}")
-            val harder = next.firstOrNull { it.kind in listOf(BrianWorkout.SPEED, BrianWorkout.AEROBIC) }
-            if (harder != null) {
-                val previous = earlier.lastOrNull { it.kind == harder.kind && !it.easier }
-                if (previous == null || harder.reps > previous.reps || harder.minutes > previous.minutes)
-                    add("${harder.day.dayLabel} builds to ${harder.title}" +
-                        if (harder.minutes > 0) " in ${harder.minutes} min" else "")
-            }
-        }
-    }
-
     companion object {
         fun load(context: Context) = parse(context.assets.open("brians_plan.json").bufferedReader().use { it.readText() })
         fun parse(json: String): BrianPlanCatalog {

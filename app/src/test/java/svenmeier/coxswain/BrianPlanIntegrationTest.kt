@@ -89,7 +89,8 @@ class BrianPlanIntegrationTest {
         val row = gym.complete()
         assertEquals(6, row.planSession.get())
         assertEquals(WorkoutStatus.COMPLETED, row.status.get())
-        assertEquals(2, store.state(sunday.plusWeeks(1))?.week)
+        assertTrue(store.state(sunday.plusWeeks(1))!!.pending)
+        assertEquals(2, store.decide(false, sunday.plusWeeks(1))?.week)
         val review = store.state(sunday.plusWeeks(4))!!
         assertTrue(review.pending)
         assertEquals(2, review.week)
@@ -205,6 +206,50 @@ class BrianPlanIntegrationTest {
         assertEquals(Recovery(155,25,40),recoveryAt(end,listOf(one,two)))
         assertEquals(Recovery(155,25,null),recoveryAt(end,listOf(one)))
         assertNull(recoveryAt(end,listOf(one.copy(wall=190000)))!!.one)
+    }
+
+    @Test fun allSevenSlotsCanBeChosenInAnyOrderAndOnlyAdvanceAtWeekEnd() {
+        val state = store.enroll(sunday)
+        val saturday = sunday.plusDays(6)
+        assertFalse(store.canChoose(state, 0, emptyMap(), sunday.minusDays(1)))
+        assertFalse(store.canChoose(state, 0, emptyMap(), sunday.plusWeeks(1)))
+        for (slot in 6 downTo 0) {
+            val rows = store.rowsFor(state,1,store.workouts(state.enrollment))
+            assertTrue(store.canChoose(state,slot,rows,sunday))
+            val program = store.catalog[1][slot].program()
+            gym.startPlanSession(program, state.enrollment,1,1,slot,"NONE",0,0,null)
+            var t = 0
+            var m = 0
+            program.getSegments().forEach {
+                t += if (it.duration.get() > 0) it.duration.get() else 1500
+                m += if (it.distance.get() > 0) it.distance.get() else it.duration.get()*3
+                gym.onMeasured(measurement(t,m))
+            }
+            val done = gym.complete()
+            assertEquals(WorkoutStatus.COMPLETED,done.status.get())
+            assertFalse(store.canChoose(state,slot,mapOf(slot to done),sunday))
+        }
+        assertEquals(1,store.state(saturday)!!.week)
+        val next = store.state(sunday.plusWeeks(1))!!
+        assertEquals(2,next.week)
+        assertFalse(next.pending)
+    }
+
+    @Test fun everyBriefUsesTheActualProgram() {
+        for (session in store.catalog.weeks.flatten()) {
+            val steps = session.steps()
+            val segments = session.program().getSegments()
+            assertTrue(session.advice.isNotBlank())
+            if (segments.size == 1) assertEquals(session.title,steps.single().first)
+            else {
+                assertEquals("${segments.first().duration.get()/60} min",steps.first().second)
+                assertEquals("${segments.last().duration.get()/60} min",steps.last().second)
+                if (session.reps > 0) {
+                    assertEquals(session.title.substringBefore(" ·"),steps[1].second)
+                    assertEquals(if (session.kind == BrianWorkout.SPEED) "90 sec" else "3 min",steps[2].second)
+                } else assertEquals("%,d m".format(segments[1].distance.get()),steps[1].second)
+            }
+        }
     }
 
     private fun measurement(seconds: Int, meters: Int) = Measurement().apply {

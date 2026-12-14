@@ -263,6 +263,7 @@ fun MainContainer(gym: Gym, activity: MainActivity) {
                 "brian" -> BrianPlanScreen(
                     store = brianStore, active = activePlan == "brian", refreshKey = refreshKey,
                     initialSlot = initialPlanSlot, onSlotConsumed = { initialPlanSlot = null },
+                    onReturnHome = { refreshKey++; planPage = null },
                     onBack = { planPage = "hub" }, onEnroll = { requestPlan("brian", it) },
                     onStart = { session, state, split ->
                         if (activePlan == "brian" && !gym.hasActiveSession()) {
@@ -302,37 +303,19 @@ fun MainContainer(gym: Gym, activity: MainActivity) {
                         refreshKey = refreshKey,
                         hasActivePlan = activePlan != null,
                         plans = {
-                            val today = java.time.LocalDate.now()
-                            val nextBrian = brianState?.takeIf { activePlan == "brian" && !it.pending && !it.finished && !today.isBefore(it.start) }?.let { state ->
-                                val rows = brianStore.rowsFor(state, state.week, brianStore.workouts(state.enrollment))
-                                brianStore.catalog[state.week].filter { it.slot !in state.skipped && rows[it.slot]?.status?.get() != svenmeier.coxswain.gym.WorkoutStatus.COMPLETED }
-                                    .sortedBy { state.date(it.slot) }
-                                    .let { open -> open.firstOrNull { state.date(it.slot) == today }
-                                        ?: open.firstOrNull { state.date(it.slot).isAfter(today) } ?: open.firstOrNull() }
+                            val browse = { planPage = "hub" }
+                            when {
+                                activePlan == "brian" && brianState != null ->
+                                    BrianHomeCard(brianStore, brianState, refreshKey,
+                                        onOpen = { planPage = "brian" },
+                                        onSession = { initialPlanSlot = it; planPage = "brian" },
+                                        onReview = { brianStore.decide(it); refreshKey++ })
+                                activePlan == "pete" -> PetePlanHomeCard(peteStore,
+                                    onOpen = { planPage = "pete" },
+                                    onSession = { initialPlanSlot = it; planPage = "pete" })
+                                else -> PlansHomeCard(browse)
                             }
-                            val nextPete = if (activePlan == "pete" && !peteState.pendingRollover) {
-                                peteStore.catalog.weeks[peteState.activeWeek - 1].firstOrNull {
-                                    peteStore.completedWorkout(peteState, peteState.activeWeek, peteState.activeAttempt, it.index) == null
-                                }
-                            } else null
-                            PlansHomeCard(
-                                active = when (activePlan) { "pete" -> "Pete’s Plan"; "brian" -> BRIAN_NAME; else -> null },
-                                detail = when (activePlan) {
-                                    "pete" -> "Week ${peteState.activeWeek}"
-                                    "brian" -> "Week ${brianState?.week}"
-                                    else -> null
-                                },
-                                next = when {
-                                    activePlan == "pete" && peteState.pendingRollover -> "Review week"
-                                    activePlan == "brian" && brianState?.pending == true -> "Review week"
-                                    nextBrian != null -> nextBrian.title
-                                    nextPete != null -> nextPete.name
-                                    activePlan != null -> "View plan"
-                                    else -> null
-                                },
-                                onOpen = { planPage = "hub" },
-                                onNext = { initialPlanSlot = nextBrian?.slot ?: nextPete?.index; planPage = activePlan }
-                            )
+                            if (activePlan != null) TextButton(onClick = browse) { Text("Browse plans") }
                         },
                         onFreeRow = {
                             gym.startFreeRow()
