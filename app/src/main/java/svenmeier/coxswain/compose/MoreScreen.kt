@@ -69,7 +69,7 @@ private fun MoreRoot(onConnect: () -> Unit, onSettings: () -> Unit, onData: () -
 }
 
 @Composable
-private fun ConnectRowerScreen(gym: Gym, onBack: () -> Unit, onConnect: () -> Unit, onDisconnect: () -> Unit) {
+internal fun ConnectRowerScreen(gym: Gym, onBack: () -> Unit, onConnect: () -> Unit, onDisconnect: () -> Unit) {
     val context = LocalContext.current
     var usbDevices by remember { mutableStateOf<List<UsbDevice>>(emptyList()) }
     var isS3Mode by remember {

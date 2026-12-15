@@ -15,6 +15,7 @@ import svenmeier.coxswain.gym.Measurement
 import svenmeier.coxswain.gym.WorkoutStatus
 import svenmeier.coxswain.plans.*
 import java.time.LocalDate
+import svenmeier.coxswain.compose.workout.connectionText
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -263,6 +264,14 @@ class BrianPlanIntegrationTest {
                 assertEquals(session.reps-1,segments.count { it.difficulty.get() == svenmeier.coxswain.gym.Difficulty.REST })
             }
         }
+    }
+
+    @Test fun missingHeartRateGuidanceDistinguishesRowerFromWatch() {
+        assertTrue(connectionText(false,false,Heart.State.UNTRACKED,false).startsWith("Connect rower"))
+        assertEquals("Connecting to rower…",connectionText(false,true,Heart.State.UNTRACKED,false))
+        assertTrue(connectionText(true,false,Heart.State.CONNECTING,false).contains("heart rate sensor"))
+        assertTrue(connectionText(true,false,Heart.State.READY_TO_RETRY,true).contains("Tap to reconnect"))
+        assertTrue(connectionText(true,false,Heart.State.RECONNECTING,false).startsWith("Reconnecting"))
     }
 
     private fun measurement(seconds: Int, meters: Int) = Measurement().apply {

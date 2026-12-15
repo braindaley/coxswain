@@ -89,7 +89,7 @@ internal fun BrianProgress(store: BrianPlanStore, refresh: Int) {
                                 LinearProgressIndicator(progress = { 1f }, modifier = Modifier.weight(seconds.toFloat()).fillMaxHeight(),
                                     color = androidx.compose.ui.graphics.Color(listOf(0xff679ab4,0xff33926b,0xffd9a338,0xffdd7635,0xffb33c54)[i])) }
                         }
-                        Text(totals.mapIndexed { i, seconds -> "Z${i+1} ${(seconds/60.0).one()}m (${100*seconds/totals.sum()}%)" }.joinToString(" · "))
+                        Text(totals.mapIndexed { i, seconds -> "Zone ${i+1} ${(seconds/60.0).one()}m (${100*seconds/totals.sum()}%)" }.joinToString(" · "))
                     }
                 }
             }
@@ -105,7 +105,7 @@ internal fun BrianProgress(store: BrianPlanStore, refresh: Int) {
     } }
     if (eligible.isEmpty()) { Text("Complete a matching workout to begin this trend."); return }
     if (metric == 2) Text("Change in speed per heartbeat between halves after 5 minutes. Positive means less distance per beat later. Requires steady speed and reliable readings.")
-    if (metric == 3) Text("Average drop in bpm after 60 seconds of active recovery. Compare similar efforts and recovery speeds.")
+    if (metric == 3) Text("Average drop in beats per minute after 60 seconds of active recovery. Compare similar efforts and recovery speeds.")
     if (metric <= 1) Text("Compare similar effort. Pace matches allow ±2 seconds per 500 m. A single change can reflect conditions on the day.")
     eligible.groupBy { if (metric == 1) "2K target · ${splitLabel(it.target)}" else it.format }.entries.reversed().forEach { (label, group) ->
         PlanCard {
@@ -117,23 +117,23 @@ internal fun BrianProgress(store: BrianPlanStore, refresh: Int) {
                 number?.let { row.date.toString() to it }
             }
             if (metric <= 1 && ref != null) {
-                Text("Work HR near ${ref.split!!.pace()} · ${matched.size} rows")
+                Text("Heart rate near ${ref.split!!.pace()} · ${matched.size} rows")
                 if (matched.size >= 6) {
                     val first = matched.take(3).map { it.pulse!! }.average()
                     val last = matched.takeLast(3).map { it.pulse!! }.average()
-                    Text("First 3 vs latest 3 · ${first.one()} → ${last.one()} bpm")
+                    Text("First 3 vs latest 3 · ${first.one()} → ${last.one()} beats per minute")
                 }
                 val similar = group.filter { it.pulse != null && abs(it.pulse-ref.pulse!!) <= 2 }
-                if (similar.size >= 2) Text("Near ${ref.pulse} bpm · ${similar.first().split!!.pace()} → ${ref.split.pace()}")
+                if (similar.size >= 2) Text("Near ${ref.pulse} beats per minute · ${similar.first().split!!.pace()} → ${ref.split.pace()}")
             }
             trend(points)
             group.asReversed().forEach { row ->
                 Text("${row.date} · ${row.split?.pace()} · " + when (metric) {
                     2 -> row.drift?.let { "${it.one()}%" } ?: "No stable comparison"
-                    3 -> row.drop?.let { "${it.one()} bpm drop" } ?: "No 60 s reading"
-                    else -> row.pulse?.let { "$it bpm" } ?: "Insufficient HR"
+                    3 -> row.drop?.let { "${it.one()} beats per minute drop" } ?: "No 60 s reading"
+                    else -> row.pulse?.let { "$it beats per minute" } ?: "Insufficient heart rate data"
                 })
-                if (metric <= 1) Text(listOfNotNull(row.rate?.let { "$it spm" },row.effort.takeIf { it > 0 }?.let { "Effort $it/5" },
+                if (metric <= 1) Text(listOfNotNull(row.rate?.let { "$it strokes per minute" },row.effort.takeIf { it > 0 }?.let { "Effort $it/5" },
                     if (metric == 1) "${(row.split!! * 4).roundToInt()} seconds" else null).joinToString(" · "),color = PlanMuted)
             }
         }
@@ -164,13 +164,13 @@ internal fun HeartResult(store: BrianPlanStore, start: Long, kind: BrianWorkout)
     val rows = history ?: return
     val current = rows.lastOrNull { it.start == start } ?: return
     Text("Work heart rate",fontWeight = FontWeight.Bold)
-    Text(current.pulse?.let { "$it bpm · ${current.coverage}% coverage" } ?: "No reliable work average · requires 80% coverage and complete work")
+    Text(current.pulse?.let { "$it beats per minute · ${current.coverage}% coverage" } ?: "No reliable work average · requires 80% coverage and complete work")
     rows.lastOrNull { current.samePace(it) }?.let {
-        Text("${(current.pulse!!-it.pulse!!).signed()} bpm vs ${it.date} at similar pace · ${it.split!!.pace()}")
+        Text("${(current.pulse!!-it.pulse!!).signed()} beats per minute vs ${it.date} at similar pace · ${it.split!!.pace()}")
     }
     current.drift?.let { Text("Aerobic drift · ${it.one()}%") }
     current.recovery.forEachIndexed { index,r ->
-        Text("Recovery ${index+1} · ${r.end} bpm at finish" +
+        Text("Recovery ${index+1} · ${r.end} beats per minute at finish" +
             (r.one?.let { " · ${r.end-it} at 60 s" } ?: "") + (r.two?.let { " · ${r.end-it} at 120 s" } ?: ""))
     }
 }
@@ -188,7 +188,7 @@ internal fun PreviousHeart(store: BrianPlanStore, session: BrianSession) {
         }
     }
     prior?.let {
-        Text("Previous work · ${it.date} · ${it.split!!.pace()} · ${it.pulse} bpm")
+        Text("Previous work · ${it.date} · ${it.split!!.pace()} · ${it.pulse} beats per minute")
         Text("Heart rate is for comparison. Keep the prescribed effort.")
     }
 }

@@ -1,6 +1,8 @@
 package svenmeier.coxswain.compose.workout
 
 import android.content.Context
+import svenmeier.coxswain.GymService
+import svenmeier.coxswain.compose.ConnectRowerScreen
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -301,7 +303,9 @@ fun LiveRowScreen(
                         modifier = Modifier.weight(1f).fillMaxWidth()
                     )
                 }
-                if (gym.isBrianPlanSession && !isEditingDisplay && !gym.isPaused) {
+                if (!isEditingDisplay && (!gym.connected || gym.livePulse <= 0 && gym.isBrianPlanSession)) {
+                    ConnectionCue(gym, gym.connected, gym.connecting, gym.heartState, gym.canRetryHeartRate())
+                } else if (gym.isBrianPlanSession && !isEditingDisplay && !gym.isPaused) {
                     BrianPulseCue(gym, activeSegment, refreshTick)
                 }
                 LiveRowStatus(gym, visibleRest, refreshTick, feedbackMeasurement, activeMetrics, comparison)
@@ -986,6 +990,7 @@ private fun BrianPulseCue(gym: Gym, segment: Segment?, tick: Int) {
         HeartRateZones.decode(gym.current?.heartRateZones?.get() ?: HeartRateZones.freeze(context))?.asTraining()
     }
     val pulse = gym.livePulse
+    if (pulse <= 0) return
     val steady = segment?.name?.get()?.endsWith("steady") == true
     val previous by produceState<HeartRow?>(null, segment, gym.sessionGeneration, gym.current?.start?.get()) {
         value = null
@@ -998,7 +1003,7 @@ private fun BrianPulseCue(gym: Gym, segment: Segment?, tick: Int) {
             }
         }
     }
-    val reference = previous?.let { " · Prior avg ${it.pulse}" }.orEmpty()
+    val reference = previous?.let { " · Previous average ${it.pulse}" }.orEmpty()
     val easy = segment?.difficulty?.get() == Difficulty.EASY
     val high = steady && zones != null && pulse >= zones.vigorous
     var since by remember(segment) { mutableLongStateOf(0L) }
@@ -1006,12 +1011,43 @@ private fun BrianPulseCue(gym: Gym, segment: Segment?, tick: Int) {
         if (!high) since = 0L else if (since == 0L) since = android.os.SystemClock.elapsedRealtime()
     }
     val cue = when {
-        pulse <= 0 -> "HR unavailable · Row by feel"
-        high && since > 0 && android.os.SystemClock.elapsedRealtime()-since >= 30000 -> "$pulse bpm · Above Z2 · Ease slightly"
-        steady && zones != null -> "$pulse bpm · Z2 ${zones.bounds(1)}$reference"
-        segment?.difficulty?.get() == Difficulty.REST -> "$pulse bpm · Recover gently"
-        easy -> "$pulse bpm · " + if (steady) "Steady$reference" else "Keep it easy"
-        else -> "$pulse bpm · Keep your effort even"
+        high && since > 0 && android.os.SystemClock.elapsedRealtime()-since >= 30000 -> "Above zone 2 · Ease slightly"
+        steady && zones != null -> "Heart rate $pulse · Zone 2 ${zones.bounds(1).removeSuffix(" BPM")}$reference"
+        segment?.difficulty?.get() == Difficulty.REST -> "Heart rate $pulse · Recover gently"
+        easy -> "Heart rate $pulse · " + if (steady) "Steady$reference" else "Keep it easy"
+        else -> "Heart rate $pulse · Keep your effort even"
     }
     Text(cue, color = Color(0xFFC5D7E2), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+internal fun connectionText(connected: Boolean, connecting: Boolean, state: Heart.State, retry: Boolean): String = when {
+    !connected && connecting -> "Connecting to rower…"
+    !connected -> "Connect rower to start heart rate monitoring"
+    retry -> "No heart rate reading · Tap to reconnect"
+    state == Heart.State.CONNECTING -> "Connecting to heart rate sensor…"
+    state == Heart.State.RECONNECTING || state == Heart.State.RETRYING -> "Reconnecting to heart rate sensor…"
+    else -> "Waiting for a heart rate reading"
+}
+
+@Composable
+private fun ConnectionCue(gym: Gym, connected: Boolean, connecting: Boolean, state: Heart.State, retry: Boolean) {
+    val context = LocalContext.current
+    var showRower by remember(gym.sessionGeneration, connected) { mutableStateOf(false) }
+    val action = !connected && !connecting || connected && retry
+    Text(connectionText(connected, connecting, state, retry),
+        color = if (action) Color(0xFFFFD166) else Color(0xFFC5D7E2),
+        fontSize = 16.sp, modifier = Modifier.fillMaxWidth().clickable(enabled = action, role = Role.Button) {
+            if (!gym.connected && !gym.connecting) showRower = true
+            else if (retry) gym.retryHeartRate()
+        }.padding(vertical = 8.dp))
+    if (showRower && !connected) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { showRower = false }) {
+            Surface(shape = MaterialTheme.shapes.large) {
+                ConnectRowerScreen(gym, onBack = { showRower = false }, onConnect = {
+                    showRower = false
+                    GymService.start(context, GymService.CONNECTOR_BLUETOOTH)
+                }, onDisconnect = { showRower = false })
+            }
+        }
+    }
 }

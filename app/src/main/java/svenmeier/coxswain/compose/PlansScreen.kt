@@ -293,7 +293,7 @@ private fun EvaluationSummary(comparison: BrianEvaluation) {
     if (comparison.baseline != null) Text("Baseline · ${splitLabel(comparison.baseline.split)}" +
         if (comparison.baselineEffort != 0) " · Effort ${comparison.baselineEffort}/5" else "")
     if (comparison.latest != null) Text("Latest 2K · ${splitLabel(comparison.latest.split)}" +
-        (comparison.latest.pulse?.let { " · $it bpm" } ?: "") +
+        (comparison.latest.pulse?.let { " · $it beats per minute" } ?: "") +
         if (comparison.latestEffort != 0) " · Effort ${comparison.latestEffort}/5" else "")
 }
 
@@ -314,7 +314,7 @@ internal fun BrianWorkoutProgress(workout: Workout) {
         Text(if (workout.status.get() == WorkoutStatus.COMPLETED) "Plan row complete" else "Shortened · Saved in History")
         if (pieces.isNotEmpty() && session.kind == BrianWorkout.EVALUATION) {
             val piece = pieces.single()
-            Text("2,000 m · ${splitLabel(piece.split)} · ${piece.rate} spm" + (piece.pulse?.let { " · $it bpm" } ?: ""))
+            Text("2,000 m · ${splitLabel(piece.split)} · ${piece.rate} strokes per minute" + (piece.pulse?.let { " · $it beats per minute" } ?: ""))
         }
         if (pieces.isNotEmpty() && isInterval) {
             Text("Work average · ${splitLabel(average(pieces))}")
