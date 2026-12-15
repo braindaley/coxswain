@@ -54,14 +54,27 @@ class BrianPlanIntegrationTest {
         assertEquals(listOf(9, 13), speed.filter { it.easier }.map { it.week })
         assertTrue(plan.weeks.all { week -> week.count { it.kind in listOf(BrianWorkout.SPEED, BrianWorkout.AEROBIC) } <= 1 })
         assertEquals(plan[5][3].reps, plan[6][3].reps)
-        assertEquals(2400, plan[18][3].program().getSegments().sumOf { it.duration.get() })
+        assertEquals(1500, plan[18][3].program().getSegments().sumOf { it.duration.get() })
         assertEquals(0, plan[9][0].program(120).getSegments().sumOf { it.speed.get() })
+    }
+
+    private fun legacyProgram(session: BrianSession, split: Int = 0) = session.program(split).apply {
+        val work = getSegments().single()
+        segments.get().clear()
+        val evaluation = session.kind == BrianWorkout.EVALUATION
+        addSegment(svenmeier.coxswain.gym.Segment(svenmeier.coxswain.gym.Difficulty.EASY).apply {
+            setDuration(if (evaluation) 480 else 180)
+        })
+        addSegment(work)
+        addSegment(svenmeier.coxswain.gym.Segment(svenmeier.coxswain.gym.Difficulty.EASY).apply {
+            setDuration(if (evaluation) 300 else 120)
+        })
     }
 
     @Test fun evaluationUsesOnlyTheMiddlePieceAndSurvivesAShortenedCooldown() {
         val state = store.enroll(sunday)
         val session = store.catalog[2][1]
-        val program = session.program(150)
+        val program = legacyProgram(session,150)
         assertEquals(listOf(0, 2000, 0), program.getSegments().map { it.distance.get() })
         assertEquals(listOf(0, 333, 0), program.getSegments().map { it.speed.get() })
         gym.startPlanSession(program, state.enrollment, 2, 1, 1, "SPEED_PHASE", 150, 0, null)
@@ -105,9 +118,8 @@ class BrianPlanIntegrationTest {
         fun row(week: Int, split: Int): svenmeier.coxswain.gym.Workout {
             val session = store.catalog[week][0]
             gym.startPlanSession(session.program(), state.enrollment, week, 1, 0, "NONE", 0, 0, null)
-            var seconds = 480
-            var meters = 1500
-            gym.onMeasured(measurement(seconds, meters))
+            var seconds = 0
+            var meters = 0
             repeat(session.reps) { rep ->
                 seconds += split
                 meters += 500
@@ -118,7 +130,6 @@ class BrianPlanIntegrationTest {
                     gym.onMeasured(measurement(seconds, meters))
                 }
             }
-            gym.onMeasured(measurement(seconds + 240, meters + 700))
             return gym.complete()
         }
         val regular = row(7, 140)
@@ -146,14 +157,15 @@ class BrianPlanIntegrationTest {
         assertEquals(brian, store.state(later, active = false))
     }
 
-    @Test fun recordedEvaluationSurvivesRestartOfPlanAndShortenedCooldown() {
+    @Test fun standaloneEvaluationFinishesAtTwoThousandAndSurvivesRestart() {
         val state = store.enroll(sunday)
         val session = store.catalog[2][1]
         gym.startPlanSession(session.program(150),state.enrollment,2,1,1,"SPEED_PHASE",150,0,null)
-        gym.onMeasured(measurement(480,1400).apply { setPulse(90) })
-        for (t in 1..600) gym.onMeasured(measurement(480+t,1400+t*10/3).apply { setPulse(135) })
-        gym.onMeasured(measurement(1090,3420).apply { setPulse(105) })
-        val row = gym.endEarly()
+        assertEquals(10, session.estimate())
+        for (t in 1..600) gym.onMeasured(measurement(t,t*10/3).apply { setPulse(135) })
+        val row = gym.complete()
+        assertEquals(WorkoutStatus.COMPLETED, row.status.get())
+        assertEquals(2000,store.pieces(row).single().meters)
         store.recordEffort(row,3)
         store.enroll(sunday.plusWeeks(1))
         val saved = kotlinx.coroutines.runBlocking {
@@ -167,7 +179,7 @@ class BrianPlanIntegrationTest {
 
     @Test fun matchedRowsIsolateTheSteadyWorkAndRespectPaceTolerance() {
         val session = store.catalog[1][1]
-        val row = svenmeier.coxswain.gym.Workout(session.program())
+        val row = svenmeier.coxswain.gym.Workout(legacyProgram(session))
         row.status.set(WorkoutStatus.COMPLETED)
         row.heartRateZones.set(HeartRateZones.training(200).encode())
         val beats = listOf(Beat(180,500,100,0,0)) + (1..1500).map {
@@ -240,14 +252,15 @@ class BrianPlanIntegrationTest {
             val steps = session.steps()
             val segments = session.program().getSegments()
             assertTrue(session.advice.isNotBlank())
-            if (segments.size == 1) assertEquals(session.title,steps.single().first)
+            assertEquals(maxOf(1,2*session.reps-1),segments.size)
+            assertEquals(session.estimate(), Math.round(segments.sumOf {
+                it.duration.get() + it.distance.get()*0.3
+            } / 60.0).toInt())
+            if (session.reps == 0) assertEquals(session.title,steps.single().first)
             else {
-                assertEquals("${segments.first().duration.get()/60} min",steps.first().second)
-                assertEquals("${segments.last().duration.get()/60} min",steps.last().second)
-                if (session.reps > 0) {
-                    assertEquals(session.title.substringBefore(" ·"),steps[1].second)
-                    assertEquals(if (session.kind == BrianWorkout.SPEED) "90 sec" else "3 min",steps[2].second)
-                } else assertEquals("%,d m".format(segments[1].distance.get()),steps[1].second)
+                assertEquals(session.title.substringBefore(" ·"),steps[0].second)
+                assertEquals(if (session.kind == BrianWorkout.SPEED) "90 sec" else "3 min",steps[1].second)
+                assertEquals(session.reps-1,segments.count { it.difficulty.get() == svenmeier.coxswain.gym.Difficulty.REST })
             }
         }
     }

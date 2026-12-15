@@ -48,21 +48,17 @@ internal data class BrianSession(
         fun clock(seconds: Int) = if (seconds % 60 == 0) "${seconds / 60} min" else "$seconds sec"
         if (segments.size == 1) return listOf(title to "Continuous")
         val recovery = segments.firstOrNull { it.difficulty.get() == Difficulty.REST }
-        return buildList {
-            add("Warm up gently" to clock(segments.first().duration.get()))
-            if (recovery == null) add("Row evenly" to "%,d m".format(segments[1].distance.get()))
-            else {
-                add("Work" to title.substringBefore(" ·"))
-                add("Easy between reps" to clock(recovery.duration.get()))
-            }
-            add("Cool down" to clock(segments.last().duration.get()))
-        }
+        return listOf(
+            "Work" to title.substringBefore(" ·"),
+            "Easy between reps" to clock(requireNotNull(recovery).duration.get())
+        )
     }
 
     fun estimate(split: Int = 150): Int = when (kind) {
-        BrianWorkout.EVALUATION -> (13 + split * 4 / 60.0).roundToInt()
-        BrianWorkout.SPEED -> (12 + (reps * split + (reps - 1) * 90) / 60.0).roundToInt()
-        else -> if (meters > 0) (5 + meters * split / 30_000.0).roundToInt() else minutes
+        BrianWorkout.EVALUATION -> (split * 4 / 60.0).roundToInt()
+        BrianWorkout.SPEED -> ((reps * split + (reps - 1) * 90) / 60.0).roundToInt()
+        BrianWorkout.AEROBIC -> reps * 4 + (reps - 1) * 3
+        else -> if (meters > 0) (meters * split / 30_000.0).roundToInt() else minutes
     }
 
     fun program(split: Int = 0): Program {
@@ -75,30 +71,21 @@ internal data class BrianSession(
             if (pace > 0) segment.setSpeed((50_000.0 / pace).roundToInt())
             result.addSegment(segment)
         }
-        fun warmUp(seconds: Int) = add("Warm-up", Difficulty.EASY, seconds)
-        fun coolDown(seconds: Int) = add("Cooldown", Difficulty.EASY, seconds)
         when (kind) {
             BrianWorkout.EVALUATION -> {
-                warmUp(480)
                 add("2,000 m evaluation", Difficulty.MEDIUM, 2000, distance = true, pace = split)
-                coolDown(300)
             }
             BrianWorkout.SPEED, BrianWorkout.AEROBIC -> {
                 val speed = kind == BrianWorkout.SPEED
-                val warmup = if (!speed && minutes == 40) 600 else 480
                 val recovery = if (speed) 90 else 180
-                warmUp(warmup)
                 repeat(reps) { index ->
                     add("Rep ${index + 1}", if (easier) Difficulty.MEDIUM else Difficulty.HARD,
                         if (speed) 500 else 240, distance = speed, pace = if (easier) 0 else split)
                     if (index < reps - 1) add("Easy recovery", Difficulty.REST, recovery)
                 }
-                coolDown(if (speed) 240 else minutes * 60 - warmup - reps * 240 - (reps - 1) * recovery)
             }
             else -> if (meters > 0) {
-                warmUp(180)
                 add(title, Difficulty.EASY, meters, distance = true)
-                coolDown(120)
             } else add(title, Difficulty.EASY, minutes * 60)
         }
         return result

@@ -358,7 +358,7 @@ private fun LocalDate.planDay(): String = format(DateTimeFormatter.ofPattern("EE
 private fun BrianSession.description(): String = when (kind) {
     BrianWorkout.EASY -> "Easy row"
     BrianWorkout.STEADY -> "Steady row"
-    BrianWorkout.EVALUATION -> "Warm-up · 2,000 m evaluation · cooldown"
+    BrianWorkout.EVALUATION -> "Hold an even split for 2,000 m"
     BrianWorkout.SPEED -> if (easier) "Controlled reps · 90 sec easy between reps" else "90 sec easy between reps"
     BrianWorkout.AEROBIC -> "3 min easy between reps"
     BrianWorkout.ENDURANCE -> "Saturday distance"
