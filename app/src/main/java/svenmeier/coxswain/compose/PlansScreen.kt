@@ -207,6 +207,7 @@ internal fun BrianPlanScreen(
         val current = state != null && active && !state.finished && !state.pending && state.week == displayWeek
         val session = remember(scheduled, records, current) { if (current) store.effective(scheduled, records) else scheduled }
         val completed = rows[picked]?.status?.get() == WorkoutStatus.COMPLETED
+        val retry = rows[picked]?.status?.get() == WorkoutStatus.ENDED_EARLY
         val canStart = current && store.canChoose(state, picked, rows, today)
         val evaluation = remember(session, records, state) {
             if (session.kind == BrianWorkout.EVALUATION && state != null) store.evalComparison(records, state.enrollment) else null
@@ -237,12 +238,13 @@ internal fun BrianPlanScreen(
                         Text("Brian’s Plan · Week $displayWeek", color = PlanBlue, fontWeight = FontWeight.Bold)
                         Text(session.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         val target = evaluation?.target ?: reference.takeUnless { session.easier }
-                        Text("About ${session.estimate(target ?: 150)} min total · " + when {
-                            completed -> "Completed"
-                            !canStart -> "Preview"
-                            rows[picked] != null -> "Retry shortened row"
-                            else -> "Suggested ${state.date(picked).planDay()}"
-                        }, color = PlanMuted)
+                        Text("Estimated time: ${session.estimate(target ?: 150)} minutes", color = PlanMuted)
+                        when {
+                            completed -> Text("Completed", color = PlanMuted)
+                            !canStart -> Text("Preview", color = PlanMuted)
+                            retry -> Text("You previously stopped this session before finishing.")
+                            else -> Text("Suggested ${state.date(picked).planDay()}", color = PlanMuted)
+                        }
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(session.advice)
                             if (target != null) Text("Hold ${splitLabel(target)} during work only", color = PlanBlue, fontWeight = FontWeight.Bold)
@@ -276,7 +278,7 @@ internal fun BrianPlanScreen(
                         if (canStart) {
                             Spacer(Modifier.width(12.dp))
                             Button(onClick = { start(false) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                                Text("Start row")
+                                Text(if (retry) "Retry stopped session" else "Start row")
                             }
                         }
                     }
