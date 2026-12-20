@@ -15,6 +15,7 @@ import svenmeier.coxswain.gym.Workout
 import svenmeier.coxswain.gym.WorkoutStatus
 import svenmeier.coxswain.plans.*
 import java.time.LocalDate
+import java.time.DayOfWeek
 import java.time.format.DateTimeFormatter
 
 @Composable
@@ -57,7 +58,8 @@ internal fun BrianPlanScreen(
     onStart: (BrianSession, BrianState, Int) -> Unit
 ) {
     var revision by remember { mutableIntStateOf(0) }
-    val state = remember(refreshKey, revision, active) { store.state(active = active) }
+    val firstDay = store.firstDay
+    val state = remember(refreshKey, revision, active, firstDay) { store.state(active = active) }
     val records = remember(state, refreshKey, revision) { state?.let { store.workouts(it.enrollment) }.orEmpty() }
     var viewedWeek by rememberSaveable { mutableIntStateOf(0) }
     var chartMetric by rememberSaveable { mutableStateOf("meters") }
@@ -88,17 +90,21 @@ internal fun BrianPlanScreen(
         if (viewedWeek < 0) {
             BrianProgress(store, refreshKey)
         } else if (viewedWeek == 0) {
+            WeekStartPicker(firstDay) { day ->
+                store.setFirstDay(day)
+                revision++
+            }
             if (state == null) {
                 Text("24 weeks of daily rowing", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 Text("Build Saturday from 5,000 to 7,000 m, alternate faster sessions with easy rows, and check your 2K every other week.", color = PlanMuted)
                 Text("The opening week is about ${store.catalog[1].sumOf { it.estimate() }} minutes. Start when that is a comfortable weekly workload.", color = PlanMuted)
-                val nextStart = today.with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.SUNDAY))
+                val nextStart = today.with(java.time.temporal.TemporalAdjusters.nextOrSame(firstDay))
                 Text("Week 1 begins ${nextStart.planDay()}", color = PlanBlue, fontWeight = FontWeight.Bold)
                 PlanCard {
                     Text("Week 1 preview", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(8.dp))
-                    store.catalog[1].forEach { session ->
-                        PlanWorkoutRow(session.slot + 1, session.title, session.day.dayLabel, session.description(), session.estimate(), false, null)
+                    store.catalog[1].sortedBy { (it.day.value - firstDay.value + 7) % 7 }.forEachIndexed { index, session ->
+                        PlanWorkoutRow(index + 1, session.title, session.day.dayLabel, session.description(), session.estimate(), false, null)
                     }
                 }
                 PlanPrimaryButton("Start week 1") { onEnroll(false) }
@@ -115,7 +121,7 @@ internal fun BrianPlanScreen(
                         ?.firstOrNull { it.distance.get() > 0 }?.distance?.get()
                 }.maxOrNull() }
                 Text("$completedWeeks of 24 weeks complete", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Text("Complete all seven rows to advance automatically on Sunday. Otherwise, choose to repeat or move on.", color = PlanMuted)
+                Text("Complete all seven rows to advance automatically on ${firstDay.dayLabel}. Otherwise, choose to repeat or move on.", color = PlanMuted)
                 if (!state.finished) Text("Week ${state.week} · ${state.start.planDay()}–${state.end.planDay()}",
                     color = PlanBlue, fontWeight = FontWeight.Bold)
                 OutlinedButton(onClick = { viewedWeek = -1 }, modifier = Modifier.fillMaxWidth()) { Text("Heart rate & progress") }
@@ -182,7 +188,7 @@ internal fun BrianPlanScreen(
             }
             PlanCard {
                 Text("SCHEDULED ROWS", color = PlanMuted, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                weekRows.sortedBy { session -> state?.takeIf { current }?.date(session.slot)?.dayOfWeek?.value?.rem(7) ?: (session.day.value % 7) }
+                weekRows.sortedBy { session -> state?.takeIf { current }?.date(session.slot)?.let { it.toEpochDay() } ?: ((session.day.value - firstDay.value + 7) % 7).toLong() }
                     .forEachIndexed { index, session ->
                         val date = state?.takeIf { current }?.date(session.slot)
                         val outcome = rows[session.slot]?.status?.get()
@@ -393,7 +399,7 @@ internal fun BrianHomeCard(store: BrianPlanStore, state: BrianState, refresh: In
         when {
             state.pending -> WeekDecision(state,rows,onReview)
             LocalDate.now().isBefore(state.start) -> Text("Preview your rows. Start on ${state.start.planDay()}.")
-            count == 7 -> Text(if (state.week == 24) "Plan finishes Sunday." else "Next week starts Sunday.")
+            count == 7 -> Text(if (state.week == 24) "Plan finishes ${state.start.dayOfWeek.dayLabel}." else "Next week starts ${state.start.dayOfWeek.dayLabel}.")
             else -> Text("Choose any remaining row. Days are suggestions.", color = PlanMuted)
         }
         store.catalog[state.week].sortedBy { state.date(it.slot) }.forEachIndexed { i, scheduled ->
@@ -410,5 +416,23 @@ internal fun BrianHomeCard(store: BrianPlanStore, state: BrianState, refresh: In
                 actual.estimate(),done,if (done || state.pending) null else ({ onSession(slot) }))
         }
         TextButton(onClick = onOpen, modifier = Modifier.fillMaxWidth()) { Text("View all 24 weeks") }
+    }
+}
+
+@Composable
+private fun WeekStartPicker(firstDay: DayOfWeek, onChange: (DayOfWeek) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Week starts on ${firstDay.dayLabel} · Change")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DayOfWeek.values().forEach { day ->
+                DropdownMenuItem(text = { Text(day.dayLabel) }, onClick = {
+                    open = false
+                    if (day != firstDay) onChange(day)
+                })
+            }
+        }
     }
 }

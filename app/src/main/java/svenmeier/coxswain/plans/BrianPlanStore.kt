@@ -30,7 +30,7 @@ internal data class BrianState(
     val days: List<Int> = (1..7).toList()
 ) {
     val end get() = start.plusDays(6)
-    fun date(slot: Int) = start.plusDays((days[slot] % 7).toLong())
+    fun date(slot: Int) = start.plusDays(((days[slot] - start.dayOfWeek.value + 7) % 7).toLong())
 }
 
 internal class BrianPlanStore(context: Context, private val gym: Gym) {
@@ -40,18 +40,47 @@ internal class BrianPlanStore(context: Context, private val gym: Gym) {
         get() = prefs.getString("training_plan_selection", null)
         set(value) { prefs.edit().putString("training_plan_selection", value).apply() }
 
+    private val startKey = "brian_week_start_day"
+    val firstDay: DayOfWeek
+        get() = DayOfWeek.of(prefs.getInt(startKey, 1).takeIf { it in 1..7 } ?: 1)
+
+    fun setFirstDay(day: DayOfWeek, today: LocalDate = LocalDate.now()) {
+        val state = read()
+        val edit = prefs.edit().putInt(startKey, day.value)
+        if (state == null || state.finished) {
+            edit.apply()
+            return
+        }
+        // Keep this attempt and its row identities when changing the calendar.
+        val start = when {
+            today < state.start -> today.with(TemporalAdjusters.nextOrSame(day))
+            today <= state.end -> today.with(TemporalAdjusters.previousOrSame(day))
+            else -> state.start.with(TemporalAdjusters.nextOrSame(day))
+        }
+        save(state.copy(start = start, pending = state.pending && today > start.plusDays(6)), edit)
+    }
+
     fun enroll(today: LocalDate = LocalDate.now()): BrianState = BrianState(
         BRIAN_ENROLLMENT_PREFIX + UUID.randomUUID(), 1, 1,
-        today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
-    ).also(::save)
+        today.with(TemporalAdjusters.nextOrSame(firstDay))
+    ).also { save(it, prefs.edit().putInt(startKey, firstDay.value)) }
 
     fun resume(today: LocalDate = LocalDate.now()) {
         read()?.takeIf { today.isAfter(it.end) && !it.finished }?.let {
-            save(it.copy(start = sunday(today)))
+            save(it.copy(start = weekStart(today)))
         }
     }
 
     fun state(today: LocalDate = LocalDate.now(), active: Boolean = true): BrianState? {
+        // Rebase legacy Sunday weeks before evaluating rollover, including an open review.
+        if (!prefs.contains(startKey)) {
+            val legacy = read() ?: return null
+            if (!legacy.finished) {
+                val start = legacy.start.with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY))
+                save(legacy.copy(start = start, pending = legacy.pending && today > start.plusDays(6)),
+                    prefs.edit().putInt(startKey, 1))
+            }
+        }
         val value = read() ?: return null
         if (!active || value.pending || value.finished || !today.isAfter(value.end)) return value
         val rows = workouts(value.enrollment).filter { it.planWeek.get() == value.week && it.planAttempt.get() == value.attempt }
@@ -69,7 +98,7 @@ internal class BrianPlanStore(context: Context, private val gym: Gym) {
     fun decide(repeat: Boolean, today: LocalDate = LocalDate.now()): BrianState? {
         val state = read()?.takeIf { it.pending } ?: return null
         val next = when {
-            repeat -> state.copy(attempt = state.attempt + 1, start = sunday(today), pending = false,
+            repeat -> state.copy(attempt = state.attempt + 1, start = weekStart(today), pending = false,
                 skipped = emptySet(), days = (1..7).toList())
             state.week == 24 -> state.copy(pending = false, finished = true)
             else -> nextWeek(state, today)
@@ -79,7 +108,7 @@ internal class BrianPlanStore(context: Context, private val gym: Gym) {
     }
 
     private fun nextWeek(value: BrianState, today: LocalDate) =
-        BrianState(value.enrollment, value.week + 1, 1, maxOf(value.start.plusWeeks(1), sunday(today)))
+        BrianState(value.enrollment, value.week + 1, 1, maxOf(value.start.plusWeeks(1), weekStart(today)))
 
     fun workouts(enrollment: String): List<Workout> = gym.getAllWorkouts().list()
         .filter { it.planEnrollment.get() == enrollment && it.status.get() in setOf(WorkoutStatus.COMPLETED, WorkoutStatus.ENDED_EARLY) }
@@ -256,17 +285,17 @@ internal class BrianPlanStore(context: Context, private val gym: Gym) {
         }.getOrNull()
     }
 
-    private fun save(state: BrianState) {
+    private fun save(state: BrianState, edit: android.content.SharedPreferences.Editor = prefs.edit()) {
         val data = JSONObject().apply {
             put("enrollment", state.enrollment); put("week", state.week); put("attempt", state.attempt)
             put("start", state.start.toString()); put("pending", state.pending); put("finished", state.finished)
             put("days", org.json.JSONArray(state.days))
             put("skipped", JSONObject().apply { state.skipped.forEach { put(it.toString(), true) } })
         }
-        prefs.edit().putString("brian_plan_state_v1", data.toString()).apply()
+        edit.putString("brian_plan_state_v1", data.toString()).apply()
     }
 
-    private fun sunday(today: LocalDate) = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
+    private fun weekStart(today: LocalDate) = today.with(TemporalAdjusters.previousOrSame(firstDay))
 }
 internal data class BrianPiece(val seconds: Int, val meters: Int, val rate: Int, val pulse: Int?) {
     val split get() = (seconds * 500.0 / meters).roundToInt()

@@ -94,6 +94,7 @@ class BrianPlanIntegrationTest {
     }
 
     @Test fun missingWeekCanBeRepeatedAndSundayIsAValidPlanSlot() {
+        store.setFirstDay(java.time.DayOfWeek.SUNDAY, sunday)
         val state = store.enroll(sunday)
         assertEquals(sunday, state.date(6))
         assertEquals(sunday.plusDays(6), state.date(5))
@@ -222,6 +223,7 @@ class BrianPlanIntegrationTest {
     }
 
     @Test fun allSevenSlotsCanBeChosenInAnyOrderAndOnlyAdvanceAtWeekEnd() {
+        store.setFirstDay(java.time.DayOfWeek.SUNDAY, sunday)
         val state = store.enroll(sunday)
         val saturday = sunday.plusDays(6)
         assertFalse(store.canChoose(state, 0, emptyMap(), sunday.minusDays(1)))
@@ -272,6 +274,57 @@ class BrianPlanIntegrationTest {
         assertTrue(connectionText(true,false,Heart.State.CONNECTING,false).contains("heart rate sensor"))
         assertTrue(connectionText(true,false,Heart.State.READY_TO_RETRY,true).contains("Tap to reconnect"))
         assertTrue(connectionText(true,false,Heart.State.RECONNECTING,false).startsWith("Reconnecting"))
+    }
+
+    @Test fun mondayIsDefaultAndEveryWeekStartKeepsTheOriginalWorkoutDays() {
+        assertEquals(sunday.plusDays(1), store.enroll(sunday).start)
+        java.time.DayOfWeek.values().forEach { day ->
+            store.setFirstDay(day,sunday)
+            val state = store.enroll(sunday)
+            assertEquals(day,state.start.dayOfWeek)
+            assertEquals(day,BrianPlanStore(context,gym).firstDay)
+            assertEquals((0L..6L).map { state.start.plusDays(it) }, (0..6).map { state.date(it) }.sorted())
+            for (slot in 0..6) assertEquals(slot+1,state.date(slot).dayOfWeek.value)
+            assertTrue(store.state(state.end.plusDays(1))!!.pending)
+            val repeat = store.decide(true,state.end.plusDays(1))!!
+            assertEquals(state.start.plusWeeks(1),repeat.start)
+            assertTrue(store.state(repeat.end.plusDays(1))!!.pending)
+            assertEquals(repeat.start.plusWeeks(1),store.decide(false,repeat.end.plusDays(1))!!.start)
+        }
+    }
+
+    @Test fun legacyWeekOneKeepsSixRowsAndReopensSundayEvenAfterReviewAppeared() {
+        store.setFirstDay(java.time.DayOfWeek.SUNDAY,sunday)
+        val original = store.enroll(sunday)
+        for (slot in 0..5) {
+            val program = store.catalog[1][slot].program()
+            gym.startPlanSession(program,original.enrollment,1,1,slot,"NONE",0,0,null)
+            val segment = program.getSegments().single()
+            val seconds = segment.duration.get().takeIf { it > 0 } ?: 1500
+            gym.onMeasured(measurement(seconds,segment.distance.get().takeIf { it > 0 } ?: seconds*3))
+            gym.complete()
+        }
+        val today = sunday.plusWeeks(1)
+        assertTrue(store.state(today)!!.pending)
+        PreferenceManager.getDefaultSharedPreferences(context).edit().remove("brian_week_start_day").commit()
+        val updated = BrianPlanStore(context,gym)
+        val state = updated.state(today)!!
+        assertEquals(original.enrollment,state.enrollment)
+        assertEquals(1,state.week)
+        assertEquals(1,state.attempt)
+        assertEquals(sunday.plusDays(1),state.start)
+        assertEquals(today,state.end)
+        assertFalse(state.pending)
+        val rows = updated.rowsFor(state,1,updated.workouts(state.enrollment))
+        assertEquals(6,rows.size)
+        assertEquals(listOf(6),(0..6).filter { updated.canChoose(state,it,rows,today) })
+        assertEquals(state,updated.state(today))
+        gym.startPlanSession(updated.catalog[1][6].program(),state.enrollment,1,1,6,"NONE",0,0,null)
+        gym.onMeasured(measurement(900,2400))
+        gym.complete()
+        val next = updated.state(today.plusDays(1))!!
+        assertEquals(2,next.week)
+        assertEquals(today.plusDays(1),next.start)
     }
 
     private fun measurement(seconds: Int, meters: Int) = Measurement().apply {

@@ -18,7 +18,6 @@ import kotlinx.coroutines.withContext
 import svenmeier.coxswain.HeartRateZonesActivity
 import svenmeier.coxswain.plans.*
 import java.time.LocalDate
-import java.time.DayOfWeek
 import java.time.temporal.TemporalAdjusters
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -56,7 +55,7 @@ internal fun BrianProgress(store: BrianPlanStore, refresh: Int) {
     val rows = history
     if (rows == null) { LinearProgressIndicator(); return }
     if (rows.isEmpty()) { Text("No recorded plan rows in this range."); return }
-    val weekly = rows.groupBy { it.date.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY)) }.toSortedMap()
+    val weekly = rows.groupBy { it.date.with(TemporalAdjusters.previousOrSame(store.firstDay)) }.toSortedMap()
     val complete = rows.filter { it.complete }
     val longest = complete.filter { it.kind == BrianWorkout.ENDURANCE }.maxByOrNull { it.format.substringBefore(" ").toIntOrNull() ?: 0 }
     PlanCard {
@@ -75,7 +74,7 @@ internal fun BrianProgress(store: BrianPlanStore, refresh: Int) {
             }
         }
         PlanCard {
-            Text("$title · weeks beginning Sunday", fontWeight = FontWeight.Bold)
+            Text("$title · weeks beginning ${store.firstDay.dayLabel}", fontWeight = FontWeight.Bold)
             Text("Weeks with rows only. Boundary weeks may be partial.")
             if (metric == 4) Text("Uses each row’s saved five zones, including recovery. Missing and below-zone readings are excluded.")
             trend(points)
